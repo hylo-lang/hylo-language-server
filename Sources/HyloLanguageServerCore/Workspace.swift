@@ -2,7 +2,8 @@ import FrontEnd
 import LanguageServerProtocol
 import Logging
 
-/// The documents a client opened, each analyzed in a program of its own with the standard library.
+/// The documents a client opened, each analyzed in a program of its own with the standard library,
+/// and the capabilities of that client.
 public struct Workspace: Sendable {
 
   /// The sources of the standard library.
@@ -17,11 +18,22 @@ public struct Workspace: Sendable {
   /// Where diagnostics of the server itself are logged.
   let logger: Logger
 
+  /// `true` iff the client renders the label details of completion items.
+  private(set) var isLabelDetailsSupported = false
+
   /// Creates an instance analyzing documents with the standard library `sources`, logging to
   /// `logger`.
   public init(standardLibrary sources: [SourceFile], logger: Logger) {
     self.standardLibrarySources = sources
     self.logger = logger
+  }
+
+  /// Records the capabilities of the client described by `parameters` and returns the answer to
+  /// its `initialize` request.
+  public mutating func initialize(_ parameters: InitializeParams) -> InitializationResponse {
+    isLabelDetailsSupported =
+      parameters.capabilities.textDocument?.completion?.completionItem?.labelDetailsSupport ?? false
+    return initializationResponse
   }
 
   /// `true` iff the document at `uri` is open.
@@ -36,6 +48,7 @@ public struct Workspace: Sendable {
 
   /// Opens `d`, replacing the document at its URI, if any.
   public mutating func open(_ d: Document) {
+    if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
     let (p, s) = program(analyzing: d)
     documents[d.uri] = DocumentContext(d, program: p, source: s)
   }
@@ -71,7 +84,9 @@ public struct Workspace: Sendable {
   /// If `d` is a source of the standard library, it is analyzed in place of that source, whose
   /// text may differ from the text of `d`. Otherwise, it is analyzed in a module of its own
   /// depending on the standard library.
-  private mutating func program(analyzing d: Document) -> (Program, SourceFile.ID) {
+  ///
+  /// - Requires: The standard library has been analyzed.
+  func program(analyzing d: Document) -> (Program, SourceFile.ID) {
     let s = SourceFile(name: d.uri.localFileName, contents: d.text)
     if let i = standardLibrarySources.firstIndex(where: { (l) in l.name == s.name }) {
       var sources = standardLibrarySources
@@ -79,7 +94,7 @@ public struct Workspace: Sendable {
       let (p, ids) = standardLibrary(analyzing: sources)
       return (p, ids[i])
     } else {
-      var p = analyzedStandardLibrary()
+      guard var p = standardLibrary else { preconditionFailure("unanalyzed standard library") }
       let m = p.demandModule(.init("MainModule"))
       p[m].addDependency(Module.standardLibraryName)
       let ids = analyze([s], into: m, of: &p)
@@ -87,12 +102,9 @@ public struct Workspace: Sendable {
     }
   }
 
-  /// Returns the standard library, analyzing it first if it has not been yet.
-  private mutating func analyzedStandardLibrary() -> Program {
-    if let p = standardLibrary { return p }
-    let p = standardLibrary(analyzing: standardLibrarySources).program
-    standardLibrary = p
-    return p
+  /// Returns a program containing the standard library, scoped and typed.
+  private func analyzedStandardLibrary() -> Program {
+    standardLibrary(analyzing: standardLibrarySources).program
   }
 
   /// Returns a program analyzing `sources` as the standard library, and the identities of
