@@ -49,7 +49,8 @@ public struct Workspace: Sendable {
   /// Opens `d`, replacing the document at its URI, if any.
   public mutating func open(_ d: Document) {
     if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
-    let (p, s) = program(analyzing: d)
+    var (p, s) = program(scoping: d)
+    type(s.module, of: &p)
     documents[d.uri] = DocumentContext(d, program: p, source: s)
   }
 
@@ -79,38 +80,40 @@ public struct Workspace: Sendable {
     }
   }
 
-  /// Returns a program analyzing `d` and the source of `d` in that program.
+  /// Returns a program containing `d`, scoped but not typed, and the source of `d` in that program.
   ///
-  /// If `d` is a source of the standard library, it is analyzed in place of that source, whose
-  /// text may differ from the text of `d`. Otherwise, it is analyzed in a module of its own
-  /// depending on the standard library.
+  /// If `d` is a source of the standard library, it takes the place of that source, whose text
+  /// may differ from the text of `d`. Otherwise, it is in a module of its own depending on the
+  /// standard library.
   ///
   /// - Requires: The standard library has been analyzed.
-  func program(analyzing d: Document) -> (Program, SourceFile.ID) {
+  func program(scoping d: Document) -> (program: Program, source: SourceFile.ID) {
     let s = SourceFile(name: d.uri.localFileName, contents: d.text)
     if let i = standardLibrarySources.firstIndex(where: { (l) in l.name == s.name }) {
       var sources = standardLibrarySources
       sources[i] = s
-      let (p, ids) = standardLibrary(analyzing: sources)
+      let (p, ids) = standardLibrary(scoping: sources)
       return (p, ids[i])
     } else {
       guard var p = standardLibrary else { preconditionFailure("unanalyzed standard library") }
       let m = p.demandModule(.init("MainModule"))
       p[m].addDependency(Module.standardLibraryName)
-      let ids = analyze([s], into: m, of: &p)
+      let ids = scope([s], into: m, of: &p)
       return (p, ids[0])
     }
   }
 
   /// Returns a program containing the standard library, scoped and typed.
   private func analyzedStandardLibrary() -> Program {
-    standardLibrary(analyzing: standardLibrarySources).program
+    var p = standardLibrary(scoping: standardLibrarySources).program
+    type(p.demandModule(Module.standardLibraryName), of: &p)
+    return p
   }
 
-  /// Returns a program analyzing `sources` as the standard library, and the identities of
-  /// `sources` in that program, in order.
+  /// Returns a program containing `sources` as the standard library, scoped but not typed, and
+  /// the identities of `sources` in that program, in order.
   private func standardLibrary(
-    analyzing sources: [SourceFile]
+    scoping sources: [SourceFile]
   ) -> (program: Program, sources: [SourceFile.ID]) {
     // `forTesting` makes the frontend tolerate missing standard library entities rather than trap,
     // which is needed because the standard library may be incomplete. Only code that uses no
@@ -118,28 +121,32 @@ public struct Workspace: Sendable {
     // literal if `Int` is missing).
     var p = Program(forTesting: true)
     let m = p.demandModule(Module.standardLibraryName)
-    let ids = analyze(sources, into: m, of: &p)
+    let ids = scope(sources, into: m, of: &p)
     return (p, ids)
   }
 
-  /// Parses, scopes and types `sources` in module `m` of `p`, logging the time each phase takes,
-  /// and returns the identities of `sources` in `p`, in order.
+  /// Parses and scopes `sources` in module `m` of `p`, logging the time each phase takes, and
+  /// returns the identities of `sources` in `p`, in order.
   ///
   /// - Requires: No source of `p` has the name of one of `sources`.
-  @discardableResult
-  private func analyze(
+  private func scope(
     _ sources: [SourceFile], into m: Module.ID, of p: inout Program
   ) -> [SourceFile.ID] {
     let clock = ContinuousClock()
     var ids: [SourceFile.ID] = []
     let parsing = clock.measure { ids = sources.map({ (s) in p[m].addSource(s).identity }) }
     let scoping = clock.measure { p.assignScopesSerially(m) }
-    let typing = clock.measure { p.assignTypes(m, loggingInferenceWhere: nil) }
-    logger.debug("Analyzed \(p[m].name): parsing \(parsing), scoping \(scoping), typing \(typing)")
+    logger.debug("Scoped \(p[m].name): parsing \(parsing), scoping \(scoping)")
+    return ids
+  }
+
+  /// Types module `m` of `p`, logging the time it takes and the diagnostics of `m`.
+  private func type(_ m: Module.ID, of p: inout Program) {
+    let typing = ContinuousClock().measure { p.assignTypes(m, loggingInferenceWhere: nil) }
+    logger.debug("Typed \(p[m].name) in \(typing)")
     if p[m].containsError {
       logger.debug("Diagnostics of \(p[m].name):\n\(render(p.diagnostics))")
     }
-    return ids
   }
 
   /// Returns the diagnostics in `ds` rendered as text.
