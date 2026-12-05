@@ -43,11 +43,14 @@ extension LanguageServerProtocol.Position {
 
 extension SourcePosition {
 
-  /// Creates a `SourcePosition` from an LSP `Position` within a given source file.
+  /// Creates the position in `source` closest to `position`.
   ///
-  /// Clamps the position to [startIndex, endIndex] of the source file.
+  /// A negative line or character is taken as zero, a character past the end of its line as the
+  /// end of that line, and any other position that is not in `source` as the end of `source`. See
+  /// `Position.stringIndex(in:)`.
   public init(_ position: LanguageServerProtocol.Position, in source: SourceFile) {
-    self.init(source.index(line: position.line, utf16Offset: position.character), in: source)
+    let p = Position(line: max(0, position.line), character: max(0, position.character))
+    self.init(p.stringIndex(in: source.text) ?? source.text.endIndex, in: source)
   }
 
 }

@@ -46,6 +46,25 @@ final class DocumentManagementTests: XCTestCase {
     XCTAssertEqual(doc.text, afterEdit)
   }
 
+  func testChangeEndingPastEndOfLine() throws {
+    var d = try Document(
+      textDocument: .init(uri: "file:///a.hylo", languageId: "hylo", version: 0, text: "ab\ncd\n"))
+    try d.applyChanges(
+      [.init(range: LSPRange(startPair: (0, 0), endPair: (0, 100)), rangeLength: nil, text: "x")],
+      version: 1)
+    XCTAssertEqual(d.text, "x\ncd\n")
+  }
+
+  func testChangeInsideGraphemeCluster() throws {
+    var d = try Document(
+      textDocument: .init(
+        uri: "file:///a.hylo", languageId: "hylo", version: 0, text: "// e\u{301}\n"))
+    try d.applyChanges(
+      [.init(range: LSPRange(startPair: (0, 4), endPair: (0, 5)), rangeLength: nil, text: "")],
+      version: 1)
+    XCTAssertEqual(d.text, "// e\n")
+  }
+
   func testChangeEndingBeforeItsStart() throws {
     let item = TextDocumentItem(
       uri: "file:///a.hylo", languageId: "hylo", version: 0, text: "abcdef")

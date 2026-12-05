@@ -20,35 +20,32 @@ extension Position {
     self.init(line: line, character: character)
   }
 
-  /// Returns the String.Index corresponding to this LSP position in `text`.
+  /// Returns the index in `text` of `self`, whose `character` counts UTF-16 code units from the
+  /// start of its line and denotes the end of that line if it is larger than the line's length,
+  /// or `nil` if `self` is not a position in `text`.
   ///
-  /// - Returns `endIndex` if the position is exactly at the end of the text.
-  /// - Returns `nil` if the position lies outside the text bounds and is not exactly at the end.
+  /// Lines are terminated by "\n", "\r\n" or "\r", as the protocol defines them. `self` is not a
+  /// position in `text` if its line is past the last one, if its line or character is negative,
+  /// or if it is between the code units of a surrogate pair.
+  ///
+  /// - Complexity: O(n) where n is the length of `text`.
   public func stringIndex(in text: String) -> String.Index? {
-    var line = 0
-    var character = 0
-    var i = text.startIndex
+    if (line < 0) || (character < 0) { return nil }
+    let units = text.utf16
+    let isTerminator = { (u: UInt16) in (u == 0x0A) || (u == 0x0D) }
 
-    while i < text.endIndex {
-      if line == self.line && character == self.character {
-        return i
+    var start = units.startIndex
+    for _ in 0 ..< line {
+      guard let t = units[start...].firstIndex(where: isTerminator) else { return nil }
+      start = units.index(after: t)
+      if (units[t] == 0x0D) && (start != units.endIndex) && (units[start] == 0x0A) {
+        start = units.index(after: start)
       }
-
-      if text[i].isNewline {
-        line += 1
-        character = 0
-      } else {
-        character += text[i].utf16.count
-      }
-
-      i = text.index(after: i)
     }
 
-    if line == self.line && character == self.character {
-      return text.endIndex
-    }
-
-    return nil
+    let end = units[start...].firstIndex(where: isTerminator) ?? units.endIndex
+    let i = units.index(start, offsetBy: character, limitedBy: end) ?? end
+    return i.samePosition(in: text.unicodeScalars)
   }
 
 }

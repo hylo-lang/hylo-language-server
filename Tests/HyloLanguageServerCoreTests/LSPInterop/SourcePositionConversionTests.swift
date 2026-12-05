@@ -95,6 +95,18 @@ final class SourcePositionConversionTests: XCTestCase {
     XCTAssertEqual(pos.index, f.endIndex)
   }
 
+  func testClampsNegativeCharacter() {
+    let f: SourceFile = "ab\ncd"
+    let pos = SourcePosition(Position(line: 1, character: -1), in: f)
+    XCTAssertEqual(f.text[pos.index], "c")
+  }
+
+  func testClampsColumnOverflowToEndOfLine() {
+    let f: SourceFile = "ab\ncd"
+    let pos = SourcePosition(Position(line: 0, character: 999), in: f)
+    XCTAssertEqual(f.text[pos.index], "\n")
+  }
+
   func testClampsColumnOverflow() {
     let f: SourceFile = "hello"
     let pos = SourcePosition(Position(line: 0, character: 999), in: f)
