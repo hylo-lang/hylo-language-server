@@ -238,6 +238,22 @@ final class CompletionTests: XCTestCase {
     XCTAssertNil(m.insertTextFormat)
   }
 
+  /// Checks that a document that is a source of the standard library is completed in place of
+  /// that source.
+  func testNamesInStandardLibrarySource() throws {
+    let library = [
+      SourceFile(
+        name: .local(try XCTUnwrap(URL(string: "file:///other.hylo"))), contents: "fun other() {}"),
+      SourceFile(
+        name: .local(try XCTUnwrap(URL(string: "file:///completion.hylo"))),
+        contents: "fun stale() {}"),
+    ]
+    let items = try completions(
+      "fun fresh() {}\nfun main() { let _ = 0️⃣ }", standardLibrary: library)
+    XCTAssert(Set(names(items)).isSuperset(of: ["fresh", "other"]), "\(names(items))")
+    XCTAssertFalse(names(items).contains("stale"), "\(names(items))")
+  }
+
   // MARK: Unqualified names
 
   func testLocalNames() throws {
