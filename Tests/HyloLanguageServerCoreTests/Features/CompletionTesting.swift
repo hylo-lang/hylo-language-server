@@ -28,15 +28,19 @@ extension Array where Element == CompletionItem {
 
 }
 
-/// Returns a workspace without client capabilities analyzing documents with `standardLibrary`.
+/// Returns a workspace analyzing documents with `standardLibrary` for a client that supports
+/// snippets but not completion label details.
 func workspace(standardLibrary: [SourceFile] = []) -> Workspace {
-  Workspace(standardLibrary: standardLibrary, logger: .init(label: "completion"))
+  var w = Workspace(standardLibrary: standardLibrary, logger: .init(label: "completion"))
+  _ = w.initialize(initializeParameters(labelDetailsSupport: false))
+  return w
 }
 
 /// Returns the parameters of an `initialize` request from a client that supports completion label
-/// details iff `labelDetailsSupport` is `true`.
-func initializeParameters(labelDetailsSupport: Bool) -> InitializeParams {
-  let item = CompletionClientCapabilities.CompletionItem(labelDetailsSupport: labelDetailsSupport)
+/// details iff `labelDetailsSupport` is `true`, and snippets iff `snippetSupport` is `true`.
+func initializeParameters(labelDetailsSupport: Bool, snippetSupport: Bool = true) -> InitializeParams {
+  let item = CompletionClientCapabilities.CompletionItem(
+    snippetSupport: snippetSupport, labelDetailsSupport: labelDetailsSupport)
   let document = TextDocumentClientCapabilities(
     completion: CompletionClientCapabilities(completionItem: item))
   return InitializeParams(

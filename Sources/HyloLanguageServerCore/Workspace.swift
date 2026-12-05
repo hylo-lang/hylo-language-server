@@ -21,6 +21,9 @@ public struct Workspace: Sendable {
   /// `true` iff the client renders the label details of completion items.
   private(set) var isLabelDetailsSupported = false
 
+  /// `true` iff the client accepts completion items that insert snippets.
+  private(set) var isSnippetSupported = false
+
   /// Creates an instance analyzing documents with the standard library `sources`, logging to
   /// `logger`.
   public init(standardLibrary sources: [SourceFile], logger: Logger) {
@@ -31,8 +34,9 @@ public struct Workspace: Sendable {
   /// Records the capabilities of the client described by `parameters` and returns the answer to
   /// its `initialize` request.
   public mutating func initialize(_ parameters: InitializeParams) -> InitializationResponse {
-    isLabelDetailsSupported =
-      parameters.capabilities.textDocument?.completion?.completionItem?.labelDetailsSupport ?? false
+    let c = parameters.capabilities.textDocument?.completion?.completionItem
+    isLabelDetailsSupported = c?.labelDetailsSupport ?? false
+    isSnippetSupported = c?.snippetSupport ?? false
     return initializationResponse
   }
 

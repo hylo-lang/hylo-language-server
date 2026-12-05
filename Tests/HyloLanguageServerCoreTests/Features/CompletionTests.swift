@@ -229,6 +229,15 @@ final class CompletionTests: XCTestCase {
     XCTAssertFalse(names(items).contains(where: { (n) in n.hasPrefix("$") }), "\(names(items))")
   }
 
+  func testCallablesWithoutSnippetSupport() throws {
+    var w = workspace()
+    _ = w.initialize(initializeParameters(labelDetailsSupport: false, snippetSupport: false))
+    let items = try completions("struct A { fun m() {} }\nfun f(a: A) { a.0️⃣ }", in: &w)
+    let m = try XCTUnwrap(items.named("m"))
+    XCTAssertEqual(m.insertText, "m")
+    XCTAssertNil(m.insertTextFormat)
+  }
+
   // MARK: Unqualified names
 
   func testLocalNames() throws {

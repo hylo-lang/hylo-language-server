@@ -161,7 +161,8 @@ extension Completion.Parameter {
 extension Array where Element == Completion {
 
   /// Returns the presentation of `self`, putting the signatures of callables and the origins of
-  /// names in label details iff `withLabelDetails` is `true`.
+  /// names in label details iff `withLabelDetails` is `true`, and inserting the applications of
+  /// callables as snippets iff `withSnippets` is `true`. A callable otherwise inserts its name.
   ///
   /// The signature of a callable shows its argument labels and, if overloads sharing its name and
   /// labels have different types at some positions, its types at these positions. The origin of
@@ -172,7 +173,7 @@ extension Array where Element == Completion {
   ///
   /// - Complexity: O(n * m + k log k) where n is the number of parameters in `self`, m is the
   ///   largest number of overloads sharing a name and argument labels, and k is `count`.
-  func items(withLabelDetails: Bool) -> [CompletionItem] {
+  func items(withLabelDetails: Bool, withSnippets: Bool) -> [CompletionItem] {
     let overloads = Dictionary(grouping: indices, by: { (i) in self[i].overloadKey })
     return indices.map { (i) in
       let c = self[i]
@@ -185,14 +186,14 @@ extension Array where Element == Completion {
       let origin = rivals.contains(where: c.hasParameterTypes(of:)) ? c.origin : nil
       let label = withLabelDetails ? c.name : c.label(signature: signature, origin: origin)
       let isDetailed = withLabelDetails && ((signature != nil) || (origin != nil))
-      let insertText = c.insertText
+      let insertText = withSnippets ? c.insertText : c.prefix + c.name
       return CompletionItem(
         label: label,
         labelDetails: isDetailed ? .init(detail: signature, description: origin) : nil,
         kind: c.kind, detail: c.detail, sortText: (c.isUnbound ? "1" : "0") + c.name,
         filterText: label == c.name ? nil : c.name,
         insertText: insertText == label ? nil : insertText,
-        insertTextFormat: c.call != nil ? .snippet : nil)
+        insertTextFormat: (withSnippets && (c.call != nil)) ? .snippet : nil)
     }.sorted(by: { (a, b) in a.texts.lexicographicallyPrecedes(b.texts) })
   }
 

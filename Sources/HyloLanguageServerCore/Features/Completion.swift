@@ -40,7 +40,7 @@ extension Workspace {
     let cs = p.completions(of: n, in: &context)
     return CompletionList(
       isIncomplete: context.omitsApplications,
-      items: cs.items(withLabelDetails: isLabelDetailsSupported))
+      items: cs.items(withLabelDetails: isLabelDetailsSupported, withSnippets: isSnippetSupported))
   }
 
 }
