@@ -36,7 +36,8 @@ public struct Workspace: Sendable {
 
   /// Opens `d`, replacing the document at its URI, if any.
   public mutating func open(_ d: Document) {
-    documents[d.uri] = DocumentContext(d, program: program(analyzing: d))
+    let (p, s) = program(analyzing: d)
+    documents[d.uri] = DocumentContext(d, program: p, source: s)
   }
 
   /// Applies the changes described by `parameters` to an open document.
@@ -65,40 +66,68 @@ public struct Workspace: Sendable {
     }
   }
 
-  /// Returns a program containing `d` in a module depending on the standard library.
-  private mutating func program(analyzing d: Document) -> Program {
-    var p = analyzedStandardLibrary()
-    let m = p.demandModule(.init("MainModule"))
-    p[m].addDependency(Module.standardLibraryName)
-    analyze([SourceFile(name: d.uri.localFileName, contents: d.text)], into: m, of: &p)
-    return p
+  /// Returns a program analyzing `d` and the source of `d` in that program.
+  ///
+  /// If `d` is a source of the standard library, it is analyzed in place of that source, whose
+  /// text may differ from the text of `d`. Otherwise, it is analyzed in a module of its own
+  /// depending on the standard library.
+  private mutating func program(analyzing d: Document) -> (Program, SourceFile.ID) {
+    let s = SourceFile(name: d.uri.localFileName, contents: d.text)
+    if let i = standardLibrarySources.firstIndex(where: { (l) in l.name == s.name }) {
+      var sources = standardLibrarySources
+      sources[i] = s
+      let (p, ids) = standardLibrary(analyzing: sources)
+      return (p, ids[i])
+    } else {
+      var p = analyzedStandardLibrary()
+      let m = p.demandModule(.init("MainModule"))
+      p[m].addDependency(Module.standardLibraryName)
+      let ids = analyze([s], into: m, of: &p)
+      return (p, ids[0])
+    }
   }
 
   /// Returns the standard library, analyzing it first if it has not been yet.
   private mutating func analyzedStandardLibrary() -> Program {
     if let p = standardLibrary { return p }
+    let p = standardLibrary(analyzing: standardLibrarySources).program
+    standardLibrary = p
+    return p
+  }
 
+  /// Returns a program analyzing `sources` as the standard library, and the identities of
+  /// `sources` in that program, in order.
+  private func standardLibrary(
+    analyzing sources: [SourceFile]
+  ) -> (program: Program, sources: [SourceFile.ID]) {
     // `forTesting` makes the frontend tolerate missing standard library entities rather than trap,
     // which is needed because the standard library may be incomplete. Only code that uses no
     // missing entity is tolerated: the frontend still traps on code that does (e.g., on an integer
     // literal if `Int` is missing).
     var p = Program(forTesting: true)
     let m = p.demandModule(Module.standardLibraryName)
-    analyze(standardLibrarySources, into: m, of: &p)
-    standardLibrary = p
-    return p
+    let ids = analyze(sources, into: m, of: &p)
+    return (p, ids)
   }
 
-  /// Parses, scopes and types `sources` in module `m` of `p`, logging the time each phase takes.
-  private func analyze(_ sources: [SourceFile], into m: Module.ID, of p: inout Program) {
+  /// Parses, scopes and types `sources` in module `m` of `p`, logging the time each phase takes,
+  /// and returns the identities of `sources` in `p`, in order.
+  ///
+  /// - Requires: No source of `p` has the name of one of `sources`.
+  @discardableResult
+  private func analyze(
+    _ sources: [SourceFile], into m: Module.ID, of p: inout Program
+  ) -> [SourceFile.ID] {
     let clock = ContinuousClock()
-    let parsing = clock.measure { for s in sources { _ = p[m].addSource(s) } }
+    var ids: [SourceFile.ID] = []
+    let parsing = clock.measure { ids = sources.map({ (s) in p[m].addSource(s).identity }) }
     let scoping = clock.measure { p.assignScopesSerially(m) }
     let typing = clock.measure { p.assignTypes(m, loggingInferenceWhere: nil) }
     logger.debug("Analyzed \(p[m].name): parsing \(parsing), scoping \(scoping), typing \(typing)")
     if p[m].containsError {
       logger.debug("Diagnostics of \(p[m].name):\n\(render(p.diagnostics))")
     }
+    return ids
   }
 
   /// Returns the diagnostics in `ds` rendered as text.

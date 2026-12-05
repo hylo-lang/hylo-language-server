@@ -22,6 +22,23 @@ final class LSPIntegrationTests: XCTestCase {
     context = try LSPTestContext(tag: "LSPIntegrationTests")
   }
 
+  // MARK: - Standard library sources
+
+  /// A document that is a source of the standard library is analyzed in place of that source,
+  /// so that answers about it reflect its text in the editor.
+  func testStandardLibrarySourceIsAnalyzedWithItsChanges() throws {
+    let library = try bundledStandardLibrary()
+    let s = try XCTUnwrap(library.first(where: { (f) in f.name.url.lastPathComponent == "Bool.hylo" }))
+    let uri = try context.openDocument(MarkedSource(s.text), uri: s.name.url.absoluteString)
+    let before = try XCTUnwrap(context.diagnostics(uri: uri).items).map(\.message)
+
+    try context.updateDocument(
+      uri.absoluteString, newSource: MarkedSource(s.text + "\nfun f() { missingName }\n"),
+      version: 1)
+    let after = try XCTUnwrap(context.diagnostics(uri: uri).items).map(\.message)
+    XCTAssertEqual(after.sorted(), (before + ["undefined symbol 'missingName'"]).sorted())
+  }
+
   // MARK: - Marker-Driven Integration Tests
 
   func testDefinitionAndHoverAtMultipleMarkers() throws {

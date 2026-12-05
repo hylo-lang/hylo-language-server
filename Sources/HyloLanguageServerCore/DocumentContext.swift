@@ -16,16 +16,11 @@ struct DocumentContext: Sendable {
   /// The URI of `doc`.
   var url: AbsoluteURL { doc.uri }
 
-  /// Creates an instance pairing `doc` with `program`.
-  ///
-  /// - Requires: `program` contains the source of `doc`.
-  init(_ doc: Document, program: Program) {
-    guard let s = program.sourceFile(named: doc.uri.localFileName) else {
-      preconditionFailure("\(doc.uri) is not a source of the program")
-    }
+  /// Creates an instance pairing `doc` with `program`, in which `source` is the source of `doc`.
+  init(_ doc: Document, program: Program, source: SourceFile.ID) {
     self.doc = doc
     self.program = program
-    self.source = s
+    self.source = source
   }
 
 }
