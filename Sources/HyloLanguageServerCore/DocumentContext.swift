@@ -52,7 +52,7 @@ extension Workspace {
     let x = SourcePosition(p, in: d.program[sourceFile: d.source])
     return Cursor(
       document: d, position: x,
-      tree: d.program.innermostTree(containing: x, reportingLogsTo: logger, in: d.source))
+      tree: d.program.innermostTree(containing: x, in: d.source))
   }
 
 }

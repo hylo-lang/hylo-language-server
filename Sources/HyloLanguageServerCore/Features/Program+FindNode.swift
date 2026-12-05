@@ -1,11 +1,10 @@
 import FrontEnd
-import Logging
 
 extension Program {
 
   /// - Requires: The source file of `position` is present in `self`.
   public func innermostTree(
-    containing position: SourcePosition, reportingLogsTo logger: Logger, in f: SourceFile.ID
+    containing position: SourcePosition, in f: SourceFile.ID
   ) -> AnySyntaxIdentity? {
     var v = NodeFinder(position)
     visit(topLevelDeclarations(in: f), calling: &v)
