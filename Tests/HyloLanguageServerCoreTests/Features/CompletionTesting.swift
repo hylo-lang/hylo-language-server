@@ -38,7 +38,9 @@ func workspace(standardLibrary: [SourceFile] = []) -> Workspace {
 
 /// Returns the parameters of an `initialize` request from a client that supports completion label
 /// details iff `labelDetailsSupport` is `true`, and snippets iff `snippetSupport` is `true`.
-func initializeParameters(labelDetailsSupport: Bool, snippetSupport: Bool = true) -> InitializeParams {
+func initializeParameters(
+  labelDetailsSupport: Bool, snippetSupport: Bool = true
+) -> InitializeParams {
   let item = CompletionClientCapabilities.CompletionItem(
     snippetSupport: snippetSupport, labelDetailsSupport: labelDetailsSupport)
   let document = TextDocumentClientCapabilities(

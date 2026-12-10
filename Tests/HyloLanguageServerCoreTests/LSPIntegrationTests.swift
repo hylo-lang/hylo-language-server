@@ -28,7 +28,8 @@ final class LSPIntegrationTests: XCTestCase {
   /// so that answers about it reflect its text in the editor.
   func testStandardLibrarySourceIsAnalyzedWithItsChanges() throws {
     let library = try bundledStandardLibrary()
-    let s = try XCTUnwrap(library.first(where: { (f) in f.name.url.lastPathComponent == "Bool.hylo" }))
+    let s = try XCTUnwrap(
+      library.first(where: { (f) in f.name.url.lastPathComponent == "Bool.hylo" }))
     let uri = try context.openDocument(MarkedSource(s.text), uri: s.name.url.absoluteString)
     let before = try XCTUnwrap(context.diagnostics(uri: uri).items).map(\.message)
 
