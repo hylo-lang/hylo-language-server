@@ -31,7 +31,8 @@ private func createLSPEventDispatcher(
   exitSemaphore: AsyncSemaphore, connection: JSONRPCClientConnection,
   standardLibrary sources: [SourceFile], logger: Logger
 ) -> EventDispatcher {
-  let documents = DocumentProvider(Workspace(standardLibrary: sources, logger: logger))
+  let documents = DocumentProvider(
+    Workspace(standardLibrary: sources, logger: logger, fileSystem: DiskFileSystem()))
 
   let requestHandler = HyloRequestHandler(logger: logger, documents: documents)
 

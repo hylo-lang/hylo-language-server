@@ -2,21 +2,47 @@ import FrontEnd
 import LanguageServerProtocol
 import Logging
 
-/// The documents a client opened, each analyzed in a program of its own with the standard library,
-/// and the capabilities of that client.
+/// The documents a client opened, each analyzed in a program of its own, the projects they belong
+/// to, and the capabilities of that client.
+///
+/// A document that is a member of a project is analyzed in the program of its module and the
+/// modules it imports, transitively; any other document is analyzed alone with the standard
+/// library.
 public struct Workspace: Sendable {
 
   /// The sources of the standard library.
   private let standardLibrarySources: [SourceFile]
 
   /// The standard library, scoped and typed, if it has been analyzed yet.
-  private var standardLibrary: Program?
+  private(set) var standardLibrary: Program?
 
   /// The open documents and their programs.
-  private var documents: [AbsoluteURL: DocumentContext] = [:]
+  private(set) var documents: [AbsoluteURL: DocumentContext] = [:]
 
   /// Where diagnostics of the server itself are logged.
   let logger: Logger
+
+  /// The files read besides open documents.
+  let fileSystem: any FileSystem
+
+  /// The projects of the workspace, by location of their manifest.
+  var projects: [AbsoluteURL: Project] = [:]
+
+  /// For each project, by location of its manifest, the `.hylo` files under the source root of
+  /// each entry when the workspace was configured.
+  var sourceRootFiles: [AbsoluteURL: [[AbsoluteURL]]] = [:]
+
+  /// The problems of each manifest of the workspace, including those that could not be read.
+  public internal(set) var manifestDiagnostics: [AbsoluteURL: [ManifestDiagnostic]] = [:]
+
+  /// Patterns ordering manifests that are equally near a document, the first preferred.
+  var preferredManifests: [String] = []
+
+  /// Typed programs by the inputs of the modules they contain, dependencies first.
+  var typedPrograms: [[ModuleInputs]: Program] = [:]
+
+  /// The keys of `typedPrograms`, least recently stored first.
+  var typedProgramAges: [[ModuleInputs]] = []
 
   /// `true` iff the client renders the label details of completion items.
   private(set) var isLabelDetailsSupported = false
@@ -24,11 +50,15 @@ public struct Workspace: Sendable {
   /// `true` iff the client accepts completion items that insert snippets.
   private(set) var isSnippetSupported = false
 
-  /// Creates an instance analyzing documents with the standard library `sources`, logging to
-  /// `logger`.
-  public init(standardLibrary sources: [SourceFile], logger: Logger) {
+  /// Creates an instance analyzing documents with the standard library `sources`, reading
+  /// project files from `fileSystem` and logging to `logger`.
+  public init(
+    standardLibrary sources: [SourceFile], logger: Logger,
+    fileSystem: any FileSystem = InMemoryFileSystem()
+  ) {
     self.standardLibrarySources = sources
     self.logger = logger
+    self.fileSystem = fileSystem
   }
 
   /// Records the capabilities of the client described by `parameters` and returns the answer to
@@ -37,6 +67,11 @@ public struct Workspace: Sendable {
     let c = parameters.capabilities.textDocument?.completion?.completionItem
     isLabelDetailsSupported = c?.labelDetailsSupport ?? false
     isSnippetSupported = c?.snippetSupport ?? false
+    let options = InitializationOptions(parameters.initializationOptions)
+    preferredManifests = options.preferredManifests
+    let roots = parameters.workspaceFolders?.map(\.uri) ?? [parameters.rootUri].compactMap({ $0 })
+    let folders = roots.compactMap({ (u) in try? AbsoluteURL(fromUrlString: u) })
+    configure(folders: folders, manifests: options.projectManifests)
     return initializationResponse
   }
 
@@ -50,12 +85,39 @@ public struct Workspace: Sendable {
     try open(Document(textDocument: parameters.textDocument))
   }
 
-  /// Opens `d`, replacing the document at its URI, if any.
+  /// Opens `d`, replacing the document at its URI, if any, and analyzes again the open documents
+  /// of the modules depending on the module of `d`.
   public mutating func open(_ d: Document) {
+    analyze(d)
+    guard let (p, e) = affiliation(of: d.uri) else { return }
+    for o in documents.values where o.url != d.uri {
+      if let (q, f) = affiliation(of: o.url), q.manifestURL == p.manifestURL,
+        q.order.contains(f), q.down(f).contains(e)
+      {
+        analyze(o.doc)
+      }
+    }
+  }
+
+  /// Analyzes `d` and stores it as an open document.
+  mutating func analyze(_ d: Document) {
     if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
-    var (p, s) = program(scoping: d)
-    type(s.module, of: &p)
-    documents[d.uri] = DocumentContext(d, program: p, source: s)
+    if let (project, e) = affiliation(of: d.uri), project.order.contains(e) {
+      let b = projectProgram(scoping: d, in: project, entry: e)
+      remember(b.dependencies, typedAs: b.prefix)
+      if let p = typedPrograms[b.inputs] {
+        documents[d.uri] = DocumentContext(d, program: p, source: b.source)
+        return
+      }
+      var p = b.program
+      type(b.source.module, of: &p)
+      remember(b.inputs, typedAs: p)
+      documents[d.uri] = DocumentContext(d, program: p, source: b.source)
+    } else {
+      var (p, s) = program(scoping: d)
+      type(s.module, of: &p)
+      documents[d.uri] = DocumentContext(d, program: p, source: s)
+    }
   }
 
   /// Applies the changes described by `parameters` to an open document.
@@ -86,12 +148,18 @@ public struct Workspace: Sendable {
 
   /// Returns a program containing `d`, scoped but not typed, and the source of `d` in that program.
   ///
-  /// If `d` is a source of the standard library, it takes the place of that source, whose text
+  /// If `d` is a member of a module of a project that can be analyzed, the program contains that
+  /// module and the modules it imports, transitively, which are typed. Otherwise, if `d` is a
+  /// source of the standard library, it takes the place of that source, whose text
   /// may differ from the text of `d`. Otherwise, it is in a module of its own depending on the
   /// standard library.
   ///
   /// - Requires: The standard library has been analyzed.
   func program(scoping d: Document) -> (program: Program, source: SourceFile.ID) {
+    if let (project, e) = affiliation(of: d.uri), project.order.contains(e) {
+      let b = projectProgram(scoping: d, in: project, entry: e)
+      return (b.program, b.source)
+    }
     let s = SourceFile(name: d.uri.localFileName, contents: d.text)
     if let i = standardLibrarySources.firstIndex(where: { (l) in l.name == s.name }) {
       var sources = standardLibrarySources
@@ -108,7 +176,7 @@ public struct Workspace: Sendable {
   }
 
   /// Returns a program containing the standard library, scoped and typed.
-  private func analyzedStandardLibrary() -> Program {
+  func analyzedStandardLibrary() -> Program {
     var p = standardLibrary(scoping: standardLibrarySources).program
     type(p.demandModule(Module.standardLibraryName), of: &p)
     return p
@@ -133,7 +201,7 @@ public struct Workspace: Sendable {
   /// returns the identities of `sources` in `p`, in order.
   ///
   /// - Requires: No source of `p` has the name of one of `sources`.
-  private func scope(
+  func scope(
     _ sources: [SourceFile], into m: Module.ID, of p: inout Program
   ) -> [SourceFile.ID] {
     let clock = ContinuousClock()
@@ -145,7 +213,7 @@ public struct Workspace: Sendable {
   }
 
   /// Types module `m` of `p`, logging the time it takes and the diagnostics of `m`.
-  private func type(_ m: Module.ID, of p: inout Program) {
+  func type(_ m: Module.ID, of p: inout Program) {
     let typing = ContinuousClock().measure { p.assignTypes(m, loggingInferenceWhere: nil) }
     logger.debug("Typed \(p[m].name) in \(typing)")
     if p[m].containsError {
