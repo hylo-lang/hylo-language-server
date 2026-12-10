@@ -38,3 +38,29 @@ final class DocumentProviderTests: XCTestCase {
   private let quiet = Logger(label: "quiet", factory: SwiftLogNoOpLogHandler.init)
 
 }
+
+/// Tests of the file system of the native driver.
+final class DiskFileSystemTests: XCTestCase {
+
+  func testFilesUnderSkipsPrunedDirectories() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID())")
+    addTeardownBlock { try FileManager.default.removeItem(at: root) }
+    for p in ["a.hylo", ".git/b.hylo", "build/hylo-project.json", "c.txt"] {
+      let f = root.appendingPathComponent(p)
+      try FileManager.default.createDirectory(
+        at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try p.write(to: f, atomically: true, encoding: .utf8)
+    }
+    let fs = DiskFileSystem()
+    let found = try fs.files(
+      under: AbsoluteURL(root), shouldDescend: { (d) in d.pathComponents.last != ".git" },
+      where: { (n) in n.hasSuffix(".hylo") || n == "hylo-project.json" })
+    XCTAssertEqual(
+      Set(found.map({ (u) in u.pathComponents.suffix(2).joined(separator: "/") })),
+      ["\(root.lastPathComponent)/a.hylo", "build/hylo-project.json"])
+    let a = AbsoluteURL(root.appendingPathComponent("a.hylo"))
+    XCTAssertEqual(try fs.contents(of: a), "a.hylo")
+    XCTAssertNotNil(try fs.modificationDate(of: a))
+  }
+
+}
