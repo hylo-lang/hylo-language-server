@@ -19,6 +19,9 @@ public struct Workspace: Sendable {
   /// The open documents and their programs.
   private(set) var documents: [AbsoluteURL: DocumentContext] = [:]
 
+  /// The open manifests, which are validated but not analyzed as Hylo sources.
+  private(set) var openManifests: [AbsoluteURL: Document] = [:]
+
   /// Where diagnostics of the server itself are logged.
   let logger: Logger
 
@@ -77,7 +80,7 @@ public struct Workspace: Sendable {
 
   /// `true` iff the document at `uri` is open.
   public func isOpen(_ uri: AbsoluteURL) -> Bool {
-    documents[uri] != nil
+    documents[uri] != nil || openManifests[uri] != nil
   }
 
   /// Opens the document described by `parameters`, replacing the one at its URI, if any.
@@ -87,7 +90,14 @@ public struct Workspace: Sendable {
 
   /// Opens `d`, replacing the document at its URI, if any, and analyzes again the open documents
   /// of the modules depending on the module of `d`.
+  ///
+  /// A manifest is only kept as text, from which its diagnostics are computed; the project it
+  /// describes changes when its file does.
   public mutating func open(_ d: Document) {
+    if d.uri.isManifest {
+      openManifests[d.uri] = d
+      return
+    }
     analyze(d)
     analyzeDependents(of: d.uri)
   }
@@ -106,31 +116,54 @@ public struct Workspace: Sendable {
 
   /// Analyzes `d` and stores it as an open document.
   mutating func analyze(_ d: Document) {
-    if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
+    let (p, s) = typedProgram(scoping: d)
+    documents[d.uri] = DocumentContext(d, program: p, source: s)
+  }
+
+  /// Returns a typed program containing `d` and the source of `d` in that program: the program of
+  /// the module of `d` in its primary project if that module can be analyzed, or else the program
+  /// described by `program(scoping:)`.
+  mutating func typedProgram(scoping d: Document) -> (program: Program, source: SourceFile.ID) {
+    analyzeStandardLibraryIfNeeded()
     if let (project, e) = affiliation(of: d.uri), project.order.contains(e) {
-      let keys = inputs(of: e, in: project, scoping: d)
-      if let p = typedPrograms[keys] {
-        remember(keys, typedAs: p)
-        let s = p.sourceFile(named: d.uri.localFileName)!
-        documents[d.uri] = DocumentContext(d, program: p, source: s)
-        return
-      }
-      let b = projectProgram(scoping: d, inputs: keys)
-      remember(b.dependencies, typedAs: b.prefix)
-      var p = b.program
-      type(b.source.module, of: &p)
-      remember(keys, typedAs: p)
-      documents[d.uri] = DocumentContext(d, program: p, source: b.source)
-    } else {
-      var (p, s) = program(scoping: d)
-      type(s.module, of: &p)
-      documents[d.uri] = DocumentContext(d, program: p, source: s)
+      return typedProgram(scoping: d, inputs: inputs(of: e, in: project, scoping: d))
     }
+    var (p, s) = program(scoping: d)
+    type(s.module, of: &p)
+    return (p, s)
+  }
+
+  /// Returns the typed program of the modules whose inputs are `keys` and the source of `d` in that
+  /// program, reusing and remembering typed programs.
+  ///
+  /// - Requires: `keys` is the result of `inputs(of:in:scoping:)` for `d`; the standard library
+  ///   has been analyzed.
+  mutating func typedProgram(
+    scoping d: Document, inputs keys: [ModuleInputs]
+  ) -> (program: Program, source: SourceFile.ID) {
+    if let p = typedPrograms[keys] {
+      remember(keys, typedAs: p)
+      return (p, p.sourceFile(named: d.uri.localFileName)!)
+    }
+    let b = projectProgram(scoping: d, inputs: keys)
+    remember(b.dependencies, typedAs: b.prefix)
+    var p = b.program
+    type(b.source.module, of: &p)
+    remember(keys, typedAs: p)
+    return (p, b.source)
+  }
+
+  /// Analyzes the standard library unless it has been analyzed already.
+  mutating func analyzeStandardLibraryIfNeeded() {
+    if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
   }
 
   /// Applies the changes described by `parameters` to an open document.
   public mutating func change(_ parameters: DidChangeTextDocumentParams) throws {
-    var d = try document(at: parameters.textDocument.uri).doc
+    let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
+    guard var d = documents[u]?.doc ?? openManifests[u] else {
+      throw LSPError.invalidParameter(message: "Document is not open: \(u)")
+    }
     try d.applyChanges(parameters.contentChanges, version: parameters.textDocument.version)
     open(d)
     logger.debug("Updated changed document: \(d.uri), version: \(d.version ?? -1)")
@@ -140,6 +173,7 @@ public struct Workspace: Sendable {
   /// modules depending on its module, which then read its file instead.
   public mutating func close(_ parameters: DidCloseTextDocumentParams) throws {
     let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
+    if openManifests.removeValue(forKey: u) != nil { return }
     if documents.removeValue(forKey: u) == nil {
       throw LSPError.invalidParameter(message: "Document is not open: \(u)")
     }

@@ -10,7 +10,7 @@ import XCTest
 final class LSPTestContext {
 
   /// The workspace under test.
-  private(set) var workspace: Workspace
+  var workspace: Workspace
 
   /// Creates an instance whose workspace analyzes documents with `standardLibrary`, logging
   /// messages of at least `logLevel` under `tag`.

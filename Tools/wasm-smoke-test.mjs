@@ -1,9 +1,9 @@
 // Runs hylo-language-server-wasm under node's WASI as a browser worker would, printing each answer
-// and failing unless every request is answered without error, the document analyzes without
-// diagnostics, the hover on the call of `twice` gives its type, the document's symbols are
-// `twice` and `main`, the completions there include `twice(_:)` and `Int`, the completions after
-// `twice(21).` in an edited document include `copy()`, the completions after `twice(.` include
-// `zero()`, and `lsp_alloc` rejects a negative size.
+// and failing unless every request is answered without error, no diagnostics are published, the
+// document's pulled diagnostics are empty, the hover on the call of `twice` gives its type, the
+// document's symbols are `twice` and `main`, the completions there include `twice(_:)` and `Int`,
+// the completions after `twice(21).` in an edited document include `copy()`, the completions
+// after `twice(.` include `zero()`, and `lsp_alloc` rejects a negative size.
 //
 // Usage: node Tools/wasm-smoke-test.mjs <hylo-language-server-wasm.wasm> <standard library>
 //
@@ -69,6 +69,7 @@ const opened = send({ method: 'textDocument/didOpen',
 const answers = [
   ...initialization,
   opened,
+  send({ id: 7, method: 'textDocument/diagnostic', params: { textDocument: { uri } } }),
   send({ id: 2, method: 'textDocument/hover', params: { textDocument: { uri }, position } }),
   send({ id: 3, method: 'textDocument/documentSymbol', params: { textDocument: { uri } } }),
   send({ id: 4, method: 'textDocument/completion', params: { textDocument: { uri }, position } }),
@@ -88,19 +89,19 @@ const messages = answers.flat();
 const responses = messages.filter((m) => m.id !== undefined);
 const errors = responses.filter((m) => m.error !== undefined).map((m) => m.error);
 // The diagnostics of the opened document, not of its edited versions, which are ill-formed.
-const diagnostics = opened
-  .filter((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === uri)
-  .map((m) => m.params.diagnostics);
+const diagnostics = responses.find((m) => m.id === 7)?.result?.items;
 const hover = responses.find((m) => m.id === 2)?.result?.contents;
 const symbols = responses.find((m) => m.id === 3)?.result?.map((s) => s.name);
 /** Returns the labels of the completions answering request `id`. */
 const labels = (id) => responses.find((m) => m.id === id)?.result?.items?.map((i) => i.label) ?? [];
 console.log(`total ${(performance.now() - start).toFixed(0)} ms, ` +
             `memory ${lsp.memory.buffer.byteLength / 2 ** 20} MiB`);
-assert.equal(responses.length, 6, 'every request is answered');
+assert.equal(responses.length, 7, 'every request is answered');
 assert.deepEqual(errors, [], 'no request fails');
-assert.notEqual(diagnostics.length, 0, 'the diagnostics of the document are published');
-assert.deepEqual(diagnostics.flat(), [], 'the document has no diagnostics');
+assert.deepEqual(
+  opened.filter((m) => m.method === 'textDocument/publishDiagnostics'), [],
+  'opening a document publishes no diagnostics');
+assert.deepEqual(diagnostics, [], 'the document has no diagnostics');
 // The second part of the hover, the kind of the expression, pins the current format of hovers.
 assert.deepEqual(
   hover, ['```hylo\n[Void](let Int) let -> Int\n```', 'NameExpression'], 'hover');

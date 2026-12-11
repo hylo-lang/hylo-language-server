@@ -13,7 +13,7 @@ import Synchronization
 
 /// A language server exchanging JSON-RPC messages with its client one at a time.
 ///
-/// The server publishes the diagnostics of a document whenever the document is opened or changed.
+/// The client pulls diagnostics with `textDocument/diagnostic` and `workspace/diagnostic`.
 ///
 /// An instance is not copyable, because its log messages go to the client through state it does
 /// not own alone.
@@ -84,14 +84,7 @@ public struct MessageServer: ~Copyable {
   private mutating func response(to method: String, id: JSONId, in message: Data) -> Data {
     switch method {
     case "initialize":
-      // Not computed by `response(id:to:computedBy:)`, whose access to `self` would overlap the
-      // modification of `workspace`.
-      do {
-        let p: InitializeParams = try parameters(of: message)
-        return encoded(JSONRPCResponse(id: id, result: workspace.initialize(p)))
-      } catch {
-        return failure(id: id, .init(reporting: error))
-      }
+      return response(id: id, to: message) { (w, p: InitializeParams) in w.initialize(p) }
     case "shutdown":
       return encoded(JSONRPCResponse(id: id, result: nil as JSONValue?))
     case "textDocument/completion":
@@ -99,7 +92,9 @@ public struct MessageServer: ~Copyable {
     case "textDocument/definition":
       return response(id: id, to: message, computedBy: workspace.definition)
     case "textDocument/diagnostic":
-      return response(id: id, to: message, computedBy: workspace.diagnostics)
+      return response(id: id, to: message) { (w, p: DocumentDiagnosticParams) in
+        try w.diagnostics(p)
+      }
     case "textDocument/documentHighlight":
       return response(id: id, to: message, computedBy: workspace.documentHighlight)
     case "textDocument/documentSymbol":
@@ -114,6 +109,10 @@ public struct MessageServer: ~Copyable {
       return response(id: id, to: message, computedBy: workspace.rename)
     case "textDocument/semanticTokens/full":
       return response(id: id, to: message, computedBy: workspace.semanticTokens)
+    case "workspace/diagnostic":
+      return response(id: id, to: message) { (w, p: WorkspaceDiagnosticParams) in
+        w.diagnostics(p)
+      }
     case "workspace/executeCommand":
       return response(id: id, to: message, computedBy: workspace.executeCommand)
     default:
@@ -134,39 +133,35 @@ public struct MessageServer: ~Copyable {
     }
   }
 
+  /// Returns the response with identity `id` to `message`, computed by `answer` from the
+  /// workspace, which it may update, and the parameters of `message`.
+  private mutating func response<P: Decodable, R: Encodable>(
+    id: JSONId, to message: Data, updating answer: (inout Workspace, P) throws -> R
+  ) -> Data {
+    do {
+      let p: P = try parameters(of: message)
+      return encoded(JSONRPCResponse(id: id, result: try answer(&workspace, p)))
+    } catch {
+      return encoded(JSONRPCResponse<R>(id: id, content: .failure(.init(reporting: error))))
+    }
+  }
+
   /// Handles the notification of `method` encoded in `message`.
   private mutating func notice(_ method: String, in message: Data) {
     do {
       switch method {
       case "textDocument/didOpen":
-        let p: DidOpenTextDocumentParams = try parameters(of: message)
-        try workspace.open(p)
-        try publishDiagnostics(of: p.textDocument.uri, version: p.textDocument.version)
+        try workspace.open(parameters(of: message) as DidOpenTextDocumentParams)
       case "textDocument/didChange":
-        let p: DidChangeTextDocumentParams = try parameters(of: message)
-        try workspace.change(p)
-        try publishDiagnostics(of: p.textDocument.uri, version: p.textDocument.version)
+        try workspace.change(parameters(of: message))
       case "textDocument/didClose":
-        let p: DidCloseTextDocumentParams = try parameters(of: message)
-        try workspace.close(p)
-        post(PublishDiagnosticsParams(uri: p.textDocument.uri, diagnostics: []))
+        try workspace.close(parameters(of: message))
       default:
         break  // Other notifications do not concern the server.
       }
     } catch {
       logger.error("Failed to handle \(method): \(error)")
     }
-  }
-
-  /// Sends the diagnostics of the open document at `uri`, which has `version`, to the client.
-  private func publishDiagnostics(of uri: DocumentUri, version: Int?) throws {
-    let r = try workspace.diagnostics(DocumentDiagnosticParams(textDocument: .init(uri: uri)))
-    post(PublishDiagnosticsParams(uri: uri, version: version, diagnostics: r.items ?? []))
-  }
-
-  /// Sends `p` to the client in a `textDocument/publishDiagnostics` notification.
-  private func post(_ p: PublishDiagnosticsParams) {
-    outbox.post(encoded(JSONRPCNotification(method: "textDocument/publishDiagnostics", params: p)))
   }
 
 }

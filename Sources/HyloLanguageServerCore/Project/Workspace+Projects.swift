@@ -62,6 +62,12 @@ extension Workspace {
     for d in p.diagnostics { logger.debug("\(u): \(d)") }
   }
 
+  /// Returns the problems of the manifest at `u` whose text is `text`.
+  static func validate(manifest text: String, at u: AbsoluteURL) -> [ManifestDiagnostic] {
+    let (m, ds) = ProjectManifest.decode(text)
+    return m.map({ (m) in Project(m, at: u, modifiedAt: nil, diagnostics: ds).diagnostics }) ?? ds
+  }
+
   /// Returns `true` iff the directory at `u` is scanned for manifests and sources.
   private static func isScanned(_ u: AbsoluteURL) -> Bool {
     guard let name = u.pathComponents.last else { return true }
@@ -74,6 +80,13 @@ extension Workspace {
     guard let p = Project.primary(of: u, among: projects.values, preferring: preferredManifests)
     else { return nil }
     return (p, p.entry(containing: u)!)
+  }
+
+  /// Returns the projects reporting diagnostics for `u`, nearest first.
+  ///
+  /// - See: `Project.distinctRoots(of:among:preferring:)`.
+  func distinctRoots(of u: AbsoluteURL) -> [Project] {
+    Project.distinctRoots(of: u, among: projects.values, preferring: preferredManifests)
   }
 
   /// Returns the inputs of the modules of the program of entry `e` of `project`, each after the
@@ -150,21 +163,30 @@ extension Workspace {
       program: p, source: source!, dependencies: dependencies, prefix: prefix!)
   }
 
-  /// Returns the sources of entry `i` of `project`, in which `d` takes the place of the file at
-  /// its URI and open documents take the place of the files at theirs.
+  /// Returns the locations of the sources of entry `i` of `project`, `extra` included if it is a
+  /// member of `i`.
   ///
-  /// A file is listed once, under the URI of its document if it is open. Files that cannot be
-  /// read are left out.
-  private func sources(
-    of i: Int, in project: Project, overriddenBy d: Document
-  ) -> [ModuleInputs.Source] {
+  /// A file is listed once, under the URI of `extra` or of its document if it is open.
+  func sourceURLs(
+    of i: Int, in project: Project, including extra: AbsoluteURL? = nil
+  ) -> [AbsoluteURL] {
     // The URL of each source, by path components.
     var urls: [[String]: AbsoluteURL] = [:]
     for c in project.explicitSources(of: i) { urls[c] = AbsoluteURL(fromComponents: c) }
     for u in sourceRootFiles[project.manifestURL]?[i] ?? [] { urls[u.pathComponents] = u }
     for u in documents.keys where project.entry(containing: u) == i { urls[u.pathComponents] = u }
-    if project.entry(containing: d.uri) == i { urls[d.uri.pathComponents] = d.uri }
-    return urls.values.compactMap { (u) in
+    if let u = extra, project.entry(containing: u) == i { urls[u.pathComponents] = u }
+    return Array(urls.values)
+  }
+
+  /// Returns the sources of entry `i` of `project`, in which `d` takes the place of the file at
+  /// its URI and open documents take the place of the files at theirs.
+  ///
+  /// Files that cannot be read are left out.
+  private func sources(
+    of i: Int, in project: Project, overriddenBy d: Document
+  ) -> [ModuleInputs.Source] {
+    sourceURLs(of: i, in: project, including: d.uri).compactMap { (u) in
       if u == d.uri { return .init(url: u, text: d.text) }
       if let o = documents[u] { return .init(url: u, text: o.doc.text) }
       do {
@@ -206,6 +228,15 @@ struct ProjectProgram {
 
   /// The program of the modules other than the last, typed.
   let prefix: Program
+
+}
+
+extension AbsoluteURL {
+
+  /// `true` iff `self` names a project manifest.
+  public var isManifest: Bool {
+    pathComponents.last == "hylo-project.json"
+  }
 
 }
 

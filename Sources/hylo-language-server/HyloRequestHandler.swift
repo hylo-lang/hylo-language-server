@@ -79,7 +79,21 @@ struct HyloRequestHandler: RequestHandler, Sendable {
   func diagnostics(id: JSONId, params: DocumentDiagnosticParams) async -> Response<
     DocumentDiagnosticReport
   > {
-    await respond(about: params.textDocument.uri) { (w) in try w.diagnostics(params) }
+    do {
+      return .success(
+        try await documents.update(openingIfNeeded: params.textDocument.uri) { (w) in
+          try w.diagnostics(params)
+        })
+    } catch {
+      return .failure(AnyJSONRPCResponseError(reporting: error))
+    }
+  }
+
+  /// Returns the response to a `workspace/diagnostic` request with identity `id` and `params`.
+  func workspaceDiagnostics(
+    id: JSONId, params: WorkspaceDiagnosticParams
+  ) async -> Response<WorkspaceDiagnosticReport> {
+    .success(await documents.update { (w) in w.diagnostics(params) })
   }
 
   func prepareRename(id: JSONId, params: PrepareRenameParams) async -> Response<

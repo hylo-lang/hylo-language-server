@@ -41,21 +41,12 @@ final class WorkspaceProjectTests: XCTestCase {
     _ files: [AbsoluteURL: String], options: LSPAny? = nil,
     standardLibrary: [SourceFile]? = nil
   ) throws -> Workspace {
-    var w = Workspace(
-      standardLibrary: try standardLibrary ?? bundledStandardLibrary(),
-      logger: Logger(label: "project", factory: SwiftLogNoOpLogHandler.init),
-      fileSystem: InMemoryFileSystem(files))
-    _ = w.initialize(
-      InitializeParams(
-        processId: nil, locale: nil, rootPath: nil, rootUri: "file:///w",
-        initializationOptions: options, capabilities: noCapabilities, trace: nil,
-        workspaceFolders: nil))
-    return w
+    try projectWorkspace(files, options: options, standardLibrary: standardLibrary)
   }
 
   /// Returns the parameters of opening `text` at `u`.
   private func open(_ u: AbsoluteURL, _ text: String) -> DidOpenTextDocumentParams {
-    .init(textDocument: .init(uri: u.description, languageId: "hylo", version: 0, text: text))
+    didOpen(u, text)
   }
 
   /// Returns the position of the first occurrence of `s` in `text`, plus `offset` characters.
@@ -70,7 +61,9 @@ final class WorkspaceProjectTests: XCTestCase {
   private func diagnostics(
     of u: AbsoluteURL, in w: Workspace
   ) throws -> [LanguageServerProtocol.Diagnostic] {
-    try w.diagnostics(.init(textDocument: .init(uri: u.description))).items ?? []
+    var w = w
+    return try w.diagnostics(DocumentDiagnosticParams(textDocument: .init(uri: u.description)))
+      .items ?? []
   }
 
   func testManifestIsFoundAndDiagnosticsUseImports() throws {
@@ -239,7 +232,3 @@ final class WorkspaceProjectTests: XCTestCase {
   }
 
 }
-
-/// The capabilities of a client supporting nothing optional.
-private let noCapabilities = ClientCapabilities(
-  workspace: nil, textDocument: nil, window: nil, general: nil, experimental: nil)

@@ -145,19 +145,18 @@ final class MessageServerTests: XCTestCase {
   func testStandardLibraryDescription() throws {
     let description = try JSONEncoder().encode(["file:///lib/A.hylo": "public fun f() {}"])
     var s = MessageServer(standardLibrary: description)
-    let open = try notification("textDocument/didOpen", didOpen(text: "fun g() { f() }"))
-    let output = try messages(s.handle(open))
-    XCTAssertEqual(output.map { $0["method"] }, ["textDocument/publishDiagnostics"])
-    XCTAssertEqual(output[0]["params"]?["diagnostics"], .array([]))
+    _ = try s.handle(notification("textDocument/didOpen", didOpen(text: "fun g() { f() }")))
+    let output = try messages(s.handle(request(id: 1, "textDocument/diagnostic", pull())))
+    XCTAssertEqual(output.count, 1)
+    XCTAssertEqual(output[0]["result"]?["items"], .array([]))
   }
 
   func testUndefinedNameIsDiagnosed() throws {
     let description = try JSONEncoder().encode(["file:///lib/A.hylo": "public fun f() {}"])
     var s = MessageServer(standardLibrary: description)
-    let open = try notification("textDocument/didOpen", didOpen(text: "fun g() { h() }"))
-    let output = try messages(s.handle(open))
-    XCTAssertEqual(output.map { $0["method"] }, ["textDocument/publishDiagnostics"])
-    guard case .array(let diagnostics) = output[0]["params"]?["diagnostics"] else {
+    _ = try s.handle(notification("textDocument/didOpen", didOpen(text: "fun g() { h() }")))
+    let output = try messages(s.handle(request(id: 1, "textDocument/diagnostic", pull())))
+    guard case .array(let diagnostics) = output.last?["result"]?["items"] else {
       return XCTFail("Expected diagnostics")
     }
     XCTAssertEqual(diagnostics.count, 1)
@@ -177,40 +176,46 @@ final class MessageServerTests: XCTestCase {
     XCTAssertEqual(output[1], try response(id: 3, nil as JSONValue?))
   }
 
-  func testOpenPublishesDiagnostics() throws {
-    let standardLibrary = try bundledStandardLibrary()
-    var s = MessageServer(standardLibrary: standardLibrary)
-    var w = Workspace(standardLibrary: standardLibrary, logger: quiet)
-    try w.open(didOpen(text: text))
-
-    let output = try messages(s.handle(notification("textDocument/didOpen", didOpen(text: text))))
-    XCTAssertEqual(output, [try publishedDiagnostics(in: w, version: 0)])
-  }
-
-  func testChangePublishesDiagnostics() throws {
-    let standardLibrary = try bundledStandardLibrary()
-    var s = MessageServer(standardLibrary: standardLibrary)
-    var w = Workspace(standardLibrary: standardLibrary, logger: quiet)
+  func testNotificationsPublishNoDiagnostics() throws {
+    var s = MessageServer(standardLibrary: [])
     let change = DidChangeTextDocumentParams(
       textDocument: VersionedTextDocumentIdentifier(uri: uri, version: 1),
       contentChanges: [TextDocumentContentChangeEvent(range: nil, rangeLength: nil, text: "fun")])
-    try w.open(didOpen(text: text))
-    try w.change(change)
-
-    _ = try s.handle(notification("textDocument/didOpen", didOpen(text: text)))
-    let output = try messages(s.handle(notification("textDocument/didChange", change)))
-    XCTAssertEqual(output, [try publishedDiagnostics(in: w, version: 1)])
+    let close = DidCloseTextDocumentParams(textDocument: TextDocumentIdentifier(uri: uri))
+    for n in [
+      try notification("textDocument/didOpen", didOpen(text: "fun f() { g() }")),
+      try notification("textDocument/didChange", change),
+      try notification("textDocument/didClose", close),
+    ] {
+      XCTAssertEqual(try messages(s.handle(n)), [])
+    }
   }
 
-  func testClosePublishesNoDiagnostics() throws {
+  func testDiagnosticsArePulledAsCoreComputesThem() throws {
+    let standardLibrary = try bundledStandardLibrary()
+    var s = MessageServer(standardLibrary: standardLibrary)
+    var w = Workspace(standardLibrary: standardLibrary, logger: quiet)
+    try w.open(didOpen(text: text))
+    _ = try s.handle(notification("textDocument/didOpen", didOpen(text: text)))
+
+    let output = try messages(s.handle(request(id: 1, "textDocument/diagnostic", pull())))
+    let expected = try w.diagnostics(pull())
+    XCTAssertEqual(output, [try response(id: 1, expected)])
+    XCTAssertNotEqual(expected.items, [])
+
+    let again = try messages(
+      s.handle(request(id: 2, "textDocument/diagnostic", pull(previous: expected.resultId))))
+    XCTAssertEqual(again.last?["result"]?["kind"], "unchanged")
+  }
+
+  func testWorkspaceDiagnosticsAnsweredAsCore() throws {
     var s = MessageServer(standardLibrary: [])
-    _ = try s.handle(notification("textDocument/didOpen", didOpen(text: "fun f() { g() }")))
-    let p = DidCloseTextDocumentParams(textDocument: TextDocumentIdentifier(uri: uri))
-    let output = try messages(s.handle(notification("textDocument/didClose", p)))
-    let expected = PublishDiagnosticsParams(uri: uri, diagnostics: [])
-    XCTAssertEqual(
-      output,
-      [try json(JSONRPCNotification(method: "textDocument/publishDiagnostics", params: expected))])
+    var w = Workspace(standardLibrary: [], logger: quiet)
+    try w.open(didOpen(text: "fun f() {}"))
+    _ = try s.handle(notification("textDocument/didOpen", didOpen(text: "fun f() {}")))
+    let p = WorkspaceDiagnosticParams(previousResultIds: [])
+    let output = try messages(s.handle(request(id: 1, "workspace/diagnostic", p)))
+    XCTAssertEqual(output, [try response(id: 1, w.diagnostics(p))])
   }
 
   /// Checks that every request, about random positions in random documents, is answered as the
@@ -293,7 +298,10 @@ final class MessageServerTests: XCTestCase {
     return [
       Request("textDocument/completion", completion) { (w) in try w.completion(completion) },
       Request("textDocument/definition", position) { (w) in try w.definition(position) },
-      Request("textDocument/diagnostic", diagnostics) { (w) in try w.diagnostics(diagnostics) },
+      Request("textDocument/diagnostic", diagnostics) { (w) in
+        var w = w
+        return try w.diagnostics(diagnostics)
+      },
       Request("textDocument/documentHighlight", highlight) { (w) in
         try w.documentHighlight(highlight)
       },
@@ -374,12 +382,10 @@ final class MessageServerTests: XCTestCase {
       textDocument: TextDocumentItem(uri: u ?? uri, languageId: "hylo", version: 0, text: text))
   }
 
-  /// Returns the notification publishing the diagnostics of the document under test in `w`,
-  /// whose version is `version`, as JSON.
-  private func publishedDiagnostics(in w: Workspace, version: Int) throws -> JSONValue {
-    let d = try w.diagnostics(DocumentDiagnosticParams(textDocument: .init(uri: uri)))
-    let p = PublishDiagnosticsParams(uri: uri, version: version, diagnostics: d.items ?? [])
-    return try json(JSONRPCNotification(method: "textDocument/publishDiagnostics", params: p))
+  /// Returns the parameters pulling the diagnostics of the document under test, whose previous
+  /// result identifier is `previous`, if any.
+  private func pull(previous: String? = nil) -> DocumentDiagnosticParams {
+    DocumentDiagnosticParams(textDocument: .init(uri: uri), previousResultId: previous)
   }
 
   /// Returns a request with identity `id` calling `method` with `params`, encoded as JSON.

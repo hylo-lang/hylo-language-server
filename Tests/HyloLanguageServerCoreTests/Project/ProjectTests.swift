@@ -85,6 +85,24 @@ final class ProjectTests: XCTestCase {
     XCTAssertEqual(primary(["/w/**/Release/hylo-project.json", "**/Debug/*"]), "Release")
   }
 
+  func testDistinctRootsKeepThePrimaryOfEachNearness() {
+    let m: [ProjectManifest.Entry] = [.init(name: "M", sources: ["../../sub/m.hylo"])]
+    let debug = project(m, at: "/w/build/Debug/hylo-project.json")
+    let release = project(m, at: "/w/build/Release/hylo-project.json")
+    let sub = project([.init(name: "M", sourceRoot: ".")], at: "/w/sub/hylo-project.json")
+    let unrelated = project([.init(name: "N", sourceRoot: ".")], at: "/v/hylo-project.json")
+    let f = AbsoluteURL(fromPath: "/w/sub/m.hylo")
+    let all = [debug, release, sub, unrelated]
+    XCTAssertEqual(
+      Project.distinctRoots(of: f, among: all, preferring: ["Release/*"]).map(\.manifestURL),
+      [sub.manifestURL, release.manifestURL])
+    XCTAssertEqual(
+      Project.distinctRoots(of: f, among: all, preferring: []).first?.manifestURL,
+      Project.primary(of: f, among: all, preferring: [])?.manifestURL)
+    XCTAssert(
+      Project.distinctRoots(of: .init(fromPath: "/x.hylo"), among: all, preferring: []).isEmpty)
+  }
+
   func testGlobs() {
     func m(_ p: String, _ s: String) -> Bool { globMatches(Array(p), Array(s)) }
     XCTAssert(m("*.json", "/a/b.json"))
