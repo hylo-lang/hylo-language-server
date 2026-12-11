@@ -95,6 +95,19 @@ final class ProjectTests: XCTestCase {
     XCTAssertFalse(m("a/*.json", "/x/a/c/b.json"))
   }
 
+  func testGlobsMatchWholePathSegments() {
+    func m(_ p: String, _ s: String) -> Bool { globMatches(Array(p), Array(s)) }
+    XCTAssertFalse(m("Debug/hylo-project.json", "/myDebug/hylo-project.json"))
+    XCTAssertFalse(m("/w/**/b.json", "/w/ab.json"))
+    XCTAssert(m("Debug/hylo-project.json", "/w/Debug/hylo-project.json"))
+    XCTAssert(m("/w/**/b.json", "/w/x/b.json"))
+  }
+
+  func testEntriesWithoutNameAreNotAnalyzed() {
+    let p = project([.init(name: ""), .init(name: "A")])
+    XCTAssertEqual(p.order, [1])
+  }
+
 }
 
 extension Date {

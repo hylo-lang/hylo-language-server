@@ -52,7 +52,8 @@ extension Workspace {
       let root = AbsoluteURL(fromComponents: r)
       do {
         return try fileSystem.files(
-          under: root, shouldDescend: Self.isScanned, where: { (n) in n.hasSuffix(".hylo") })
+          under: root, shouldDescend: Self.isScanned, where: { (n) in n.hasSuffix(".hylo") }
+        ).filter({ (f) in p.entry(containing: f) == i })
       } catch {
         logger.error("Cannot list the sources under \(root): \(error)")
         return []
@@ -74,36 +75,48 @@ extension Workspace {
     return (p, p.entry(containing: u)!)
   }
 
-  /// Returns the program of entry `e` of `project` and the entries it imports, transitively, in
-  /// which `d` is a source of `e` that is scoped but not typed, its dependencies being typed.
+  /// Returns the inputs of the modules of the program of entry `e` of `project`, each after the
+  /// modules it imports: the standard library of `project` and the entries it imports, if
+  /// `project` declares one, then `e` and the entries it imports, transitively.
   ///
-  /// The sources of the program are the open documents, `d` taking the place of the one at its
+  /// The sources of the modules are the open documents, `d` taking the place of the one at its
   /// URI, and the files of `fileSystem` otherwise.
   ///
-  /// - Requires: `d` is a member of entry `e`, which is in `project.order`; the standard library
-  ///   has been analyzed.
-  func projectProgram(
-    scoping d: Document, in project: Project, entry e: Int
-  ) -> ProjectProgram {
+  /// - Requires: `d` is a member of entry `e`, which is in `project.order`.
+  func inputs(of e: Int, in project: Project, scoping d: Document) -> [ModuleInputs] {
     let ms = project.manifest.modules
     let library = project.order.first(where: { (i) in ms[i].name == standardLibraryName })
-    // The standard library, then `e` and its imports, each after the entries it imports.
-    let base = library.map({ (l) in l == e ? [] : project.down(l) }) ?? []
-    let entries = base + project.down(e).filter({ (i) in !base.contains(i) })
+    // The standard library and its imports, which do not import it implicitly.
+    let base = library.map(project.down) ?? []
+    let entries =
+      base.contains(e)
+      ? project.down(e) : base + project.down(e).filter({ (i) in !base.contains(i) })
 
     // The inputs of each entry in scope, by index.
     var inputs: [Int: ModuleInputs] = [:]
     for i in entries {
+      var imports = ms[i].imports
+      if library != nil, !base.contains(i), !imports.contains(standardLibraryName) {
+        imports.append(standardLibraryName)
+      }
       inputs[i] = ModuleInputs(
         name: ms[i].name, target: project.manifest.target,
         standardLibrary: library == nil ? .host : .manifest,
         sources: sources(of: i, in: project, overriddenBy: d),
-        imports: (ms[i].imports + (library == nil || i == library ? [] : [standardLibraryName]))
-          .compactMap({ (n) in entries.first(where: { (j) in ms[j].name == n }) })
+        imports: imports.compactMap({ (n) in entries.first(where: { (j) in ms[j].name == n }) })
           .map({ (j) in inputs[j]! }))
     }
-    let keys = entries.map({ (i) in inputs[i]! })
+    return entries.map({ (i) in inputs[i]! })
+  }
+
+  /// Returns the program of the modules whose inputs are `keys`, in which `d` is a source of the
+  /// last module, which is scoped but not typed, the other modules being typed.
+  ///
+  /// - Requires: `keys` is the result of `inputs(of:in:scoping:)` for `d`; the standard library
+  ///   has been analyzed.
+  func projectProgram(scoping d: Document, inputs keys: [ModuleInputs]) -> ProjectProgram {
     let dependencies = Array(keys.dropLast())
+    let usesHostLibrary = keys.last!.standardLibrary == .host
 
     // Resume from the longest typed prefix available.
     var start = dependencies.count
@@ -111,43 +124,45 @@ extension Workspace {
     var p =
       start > 0
       ? typedPrograms[Array(dependencies.prefix(start))]!
-      : (library == nil ? standardLibrary! : Program(forTesting: true))
+      : (usesHostLibrary ? standardLibrary! : Program(forTesting: true))
 
     var source: SourceFile.ID? = nil
     var prefix: Program? = typedPrograms[dependencies]
-    for (k, i) in entries.enumerated().dropFirst(start) {
+    for (k, inputs) in keys.enumerated().dropFirst(start) {
       let beforeScoping = p
-      let m = p.demandModule(.init(ms[i].name))
-      for j in keys[k].imports { p[m].addDependency(.init(j.name)) }
-      if library == nil { p[m].addDependency(Module.standardLibraryName) }
-      let ss = keys[k].sources.map { (s) in
+      let m = p.demandModule(.init(inputs.name))
+      for j in inputs.imports { p[m].addDependency(.init(j.name)) }
+      if usesHostLibrary { p[m].addDependency(Module.standardLibraryName) }
+      let ss = inputs.sources.map { (s) in
         SourceFile(name: s.url.localFileName, contents: s.text)
       }
       let ids = scope(ss, into: m, of: &p)
-      if i == e {
+      if k == dependencies.count {
         if prefix == nil { prefix = beforeScoping }
-        source = ids[keys[k].sources.firstIndex(where: { (s) in s.url == d.uri })!]
+        source = ids[inputs.sources.firstIndex(where: { (s) in s.url == d.uri })!]
       } else {
         type(m, of: &p)
       }
     }
     return ProjectProgram(
-      program: p, source: source!, inputs: keys, dependencies: dependencies,
-      prefix: prefix!)
+      program: p, source: source!, dependencies: dependencies, prefix: prefix!)
   }
 
   /// Returns the sources of entry `i` of `project`, in which `d` takes the place of the file at
   /// its URI and open documents take the place of the files at theirs.
   ///
-  /// Files that cannot be read are left out.
+  /// A file is listed once, under the URI of its document if it is open. Files that cannot be
+  /// read are left out.
   private func sources(
     of i: Int, in project: Project, overriddenBy d: Document
   ) -> [ModuleInputs.Source] {
-    var urls = Set(project.explicitSources(of: i).map(AbsoluteURL.init(fromComponents:)))
-    urls.formUnion(sourceRootFiles[project.manifestURL]?[i] ?? [])
-    urls.formUnion(documents.keys.filter({ (u) in project.entry(containing: u) == i }))
-    if project.entry(containing: d.uri) == i { urls.insert(d.uri) }
-    return urls.compactMap { (u) in
+    // The URL of each source, by path components.
+    var urls: [[String]: AbsoluteURL] = [:]
+    for c in project.explicitSources(of: i) { urls[c] = AbsoluteURL(fromComponents: c) }
+    for u in sourceRootFiles[project.manifestURL]?[i] ?? [] { urls[u.pathComponents] = u }
+    for u in documents.keys where project.entry(containing: u) == i { urls[u.pathComponents] = u }
+    if project.entry(containing: d.uri) == i { urls[d.uri.pathComponents] = d.uri }
+    return urls.values.compactMap { (u) in
       if u == d.uri { return .init(url: u, text: d.text) }
       if let o = documents[u] { return .init(url: u, text: o.doc.text) }
       do {
@@ -159,15 +174,17 @@ extension Workspace {
     }
   }
 
-  /// Stores `p` as the typed program of the modules whose inputs are `key`, forgetting the least
-  /// recently stored program if there are too many.
+  /// Stores `p` as the typed program of the modules whose inputs are `key`, marking it most
+  /// recently used and forgetting the least recently used program if there are too many.
+  ///
+  /// - Complexity: O(`typedProgramCapacity`) comparisons of keys.
   mutating func remember(_ key: [ModuleInputs], typedAs p: Program?) {
     guard let p, !key.isEmpty else { return }
-    if typedPrograms.updateValue(p, forKey: key) == nil {
-      typedProgramAges.append(key)
-      if typedProgramAges.count > Self.typedProgramCapacity {
-        typedPrograms[typedProgramAges.removeFirst()] = nil
-      }
+    typedPrograms[key] = p
+    typedProgramAges.removeAll(where: { (k) in k == key })
+    typedProgramAges.append(key)
+    if typedProgramAges.count > Self.typedProgramCapacity {
+      typedPrograms[typedProgramAges.removeFirst()] = nil
     }
   }
 
@@ -181,9 +198,6 @@ struct ProjectProgram {
 
   /// The source of the document for which the program was built.
   let source: SourceFile.ID
-
-  /// The inputs of the modules of `program`, dependencies first.
-  let inputs: [ModuleInputs]
 
   /// The inputs of the modules of `program` other than the last.
   let dependencies: [ModuleInputs]

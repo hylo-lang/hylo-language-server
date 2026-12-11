@@ -112,7 +112,8 @@ public struct Project: Sendable {
   ) -> (imports: [[Int]], order: [Int]) {
     let ms = manifest.modules
     let entriesByName = Dictionary(grouping: ms.indices, by: { (i) in ms[i].name })
-    var valid = Array(repeating: true, count: ms.count)
+    // An entry without a name cannot be imported nor analyzed.
+    var valid = ms.map({ (m) in !m.name.isEmpty })
     let imports = ms.indices.map { (i) -> [Int] in
       ms[i].imports.compactMap { (n) -> Int? in
         let candidates = entriesByName[n] ?? []

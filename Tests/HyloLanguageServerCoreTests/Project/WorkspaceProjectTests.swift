@@ -26,19 +26,30 @@ final class WorkspaceProjectTests: XCTestCase {
   /// Returns a workspace configured with the folder `/w` holding the library and application,
   /// with `application` open.
   private func workspace(options: LSPAny? = nil) throws -> Workspace {
-    let fs = InMemoryFileSystem([
-      .init(fromPath: "/w/hylo-project.json"): manifest, libraryURL: library,
-      applicationURL: application,
-    ])
+    var w = try workspace(
+      [
+        .init(fromPath: "/w/hylo-project.json"): manifest, libraryURL: library,
+        applicationURL: application,
+      ], options: options)
+    try w.open(open(applicationURL, application))
+    return w
+  }
+
+  /// Returns a workspace configured with the folder `/w` of a file system holding `files`, with
+  /// the standard library `standardLibrary`.
+  private func workspace(
+    _ files: [AbsoluteURL: String], options: LSPAny? = nil,
+    standardLibrary: [SourceFile]? = nil
+  ) throws -> Workspace {
     var w = Workspace(
-      standardLibrary: try bundledStandardLibrary(),
-      logger: Logger(label: "project", factory: SwiftLogNoOpLogHandler.init), fileSystem: fs)
+      standardLibrary: try standardLibrary ?? bundledStandardLibrary(),
+      logger: Logger(label: "project", factory: SwiftLogNoOpLogHandler.init),
+      fileSystem: InMemoryFileSystem(files))
     _ = w.initialize(
       InitializeParams(
         processId: nil, locale: nil, rootPath: nil, rootUri: "file:///w",
         initializationOptions: options, capabilities: noCapabilities, trace: nil,
         workspaceFolders: nil))
-    try w.open(open(applicationURL, application))
     return w
   }
 
@@ -104,6 +115,96 @@ final class WorkspaceProjectTests: XCTestCase {
     try w.open(open(libraryURL, "public fun triple(x: Int) -> Int { x + x + x }\n"))
     XCTAssertEqual(try diagnostics(of: libraryURL, in: w), [])
     XCTAssertNotEqual(try diagnostics(of: applicationURL, in: w), [])
+  }
+
+  func testOpenDependencyEditReachesDependentOfAnotherProject() throws {
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): manifest,
+      .init(fromPath: "/w/lib/hylo-project.json"):
+        #"{ "schemaVersion": 1, "modules": [{ "name": "Lib", "sourceRoot": "." }] }"#,
+      libraryURL: library, applicationURL: application,
+    ])
+    try w.open(open(applicationURL, application))
+    XCTAssertEqual(try diagnostics(of: applicationURL, in: w), [])
+    try w.open(open(libraryURL, "public fun triple(x: Int) -> Int { x + x + x }\n"))
+    XCTAssertEqual(
+      w.affiliation(of: libraryURL)?.project.manifestURL.nativePath,
+      "/w/lib/hylo-project.json")
+    XCTAssertNotEqual(try diagnostics(of: applicationURL, in: w), [])
+  }
+
+  func testClosingDependencyRestoresDependentToFileContents() throws {
+    var w = try workspace()
+    try w.open(open(libraryURL, "public fun triple(x: Int) -> Int { x + x + x }\n"))
+    XCTAssertNotEqual(try diagnostics(of: applicationURL, in: w), [])
+    try w.close(.init(textDocument: .init(uri: libraryURL.description)))
+    XCTAssertEqual(try diagnostics(of: applicationURL, in: w), [])
+  }
+
+  func testNestedSourceRootsDoNotShareFiles() throws {
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): """
+      { "schemaVersion": 1, "modules": [
+        { "name": "Lib", "sourceRoot": "app/lib" },
+        { "name": "App", "imports": ["Lib"], "sourceRoot": "app" }] }
+      """,
+      .init(fromPath: "/w/app/lib/lib.hylo"): library, applicationURL: application,
+    ])
+    try w.open(open(applicationURL, application))
+    XCTAssertEqual(try diagnostics(of: applicationURL, in: w), [])
+  }
+
+  func testExplicitSourceOpenUnderUnstandardizedURIIsListedOnce() throws {
+    let text = "public fun f() -> Int { 1 }\n"
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"):
+        #"{ "schemaVersion": 1, "modules": [{ "name": "M", "sources": ["m.hylo"] }] }"#,
+      .init(fromPath: "/w/m.hylo"): text,
+    ])
+    let u = try AbsoluteURL(fromUrlString: "file:///w/x/../m.hylo")
+    try w.open(open(u, text))
+    XCTAssertEqual(try diagnostics(of: u, in: w), [])
+    XCTAssertEqual(w.typedPrograms.keys.map({ (k) in k.last!.sources.map(\.url) }), [[u]])
+  }
+
+  func testManifestStandardLibraryMayImportModules() throws {
+    let core = AbsoluteURL(fromPath: "/w/core/core.hylo")
+    let app = AbsoluteURL(fromPath: "/w/app/app.hylo")
+    let appText = "fun h() { g() }\n"
+    var w = try workspace(
+      [
+        .init(fromPath: "/w/hylo-project.json"): """
+        { "schemaVersion": 1, "modules": [
+          { "name": "Core", "sourceRoot": "core" },
+          { "name": "Hylo", "imports": ["Core"], "sourceRoot": "hylo" },
+          { "name": "App", "imports": ["Hylo"], "sourceRoot": "app" }] }
+        """,
+        core: "public fun f() {}\n",
+        .init(fromPath: "/w/hylo/hylo.hylo"): "import Core\n\npublic fun g() { f() }\n",
+        app: appText,
+      ], standardLibrary: [])
+    try w.open(open(app, appText))
+    XCTAssertEqual(try diagnostics(of: app, in: w), [])
+    let keys = w.typedPrograms.keys.first(where: { (k) in k.last?.name == "App" })
+    XCTAssertEqual(keys?.last?.imports.map(\.name), ["Hylo"])
+    try w.open(open(core, "public fun f() {}\n"))
+    XCTAssertEqual(try diagnostics(of: core, in: w), [])
+  }
+
+  func testTypedProgramsAreForgottenLeastRecentlyUsedFirst() throws {
+    var w = try workspace([:])
+    let keys = (0 ... Workspace.typedProgramCapacity).map { (i) in
+      [
+        ModuleInputs(
+          name: "M\(i)", target: nil, standardLibrary: .host, sources: [], imports: [])
+      ]
+    }
+    for k in keys.dropLast() { w.remember(k, typedAs: Program(forTesting: true)) }
+    w.remember(keys[0], typedAs: Program(forTesting: true))
+    w.remember(keys.last!, typedAs: Program(forTesting: true))
+    XCTAssertNotNil(w.typedPrograms[keys[0]])
+    XCTAssertNil(w.typedPrograms[keys[1]])
+    XCTAssertEqual(w.typedPrograms.count, Workspace.typedProgramCapacity)
   }
 
   func testCreatedFileJoinsItsModuleWhenOpened() throws {

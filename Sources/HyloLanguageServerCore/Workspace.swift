@@ -41,7 +41,7 @@ public struct Workspace: Sendable {
   /// Typed programs by the inputs of the modules they contain, dependencies first.
   var typedPrograms: [[ModuleInputs]: Program] = [:]
 
-  /// The keys of `typedPrograms`, least recently stored first.
+  /// The keys of `typedPrograms`, least recently used first.
   var typedProgramAges: [[ModuleInputs]] = []
 
   /// `true` iff the client renders the label details of completion items.
@@ -89,10 +89,15 @@ public struct Workspace: Sendable {
   /// of the modules depending on the module of `d`.
   public mutating func open(_ d: Document) {
     analyze(d)
-    guard let (p, e) = affiliation(of: d.uri) else { return }
-    for o in documents.values where o.url != d.uri {
-      if let (q, f) = affiliation(of: o.url), q.manifestURL == p.manifestURL,
-        q.order.contains(f), q.down(f).contains(e)
+    analyzeDependents(of: d.uri)
+  }
+
+  /// Analyzes again the open documents other than the one at `u` whose programs contain a module
+  /// of which `u` is a member.
+  private mutating func analyzeDependents(of u: AbsoluteURL) {
+    for o in documents.values where o.url != u {
+      if let (q, f) = affiliation(of: o.url), q.order.contains(f),
+        let i = q.entry(containing: u), q.down(f).contains(i)
       {
         analyze(o.doc)
       }
@@ -103,15 +108,18 @@ public struct Workspace: Sendable {
   mutating func analyze(_ d: Document) {
     if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
     if let (project, e) = affiliation(of: d.uri), project.order.contains(e) {
-      let b = projectProgram(scoping: d, in: project, entry: e)
-      remember(b.dependencies, typedAs: b.prefix)
-      if let p = typedPrograms[b.inputs] {
-        documents[d.uri] = DocumentContext(d, program: p, source: b.source)
+      let keys = inputs(of: e, in: project, scoping: d)
+      if let p = typedPrograms[keys] {
+        remember(keys, typedAs: p)
+        let s = p.sourceFile(named: d.uri.localFileName)!
+        documents[d.uri] = DocumentContext(d, program: p, source: s)
         return
       }
+      let b = projectProgram(scoping: d, inputs: keys)
+      remember(b.dependencies, typedAs: b.prefix)
       var p = b.program
       type(b.source.module, of: &p)
-      remember(b.inputs, typedAs: p)
+      remember(keys, typedAs: p)
       documents[d.uri] = DocumentContext(d, program: p, source: b.source)
     } else {
       var (p, s) = program(scoping: d)
@@ -128,12 +136,14 @@ public struct Workspace: Sendable {
     logger.debug("Updated changed document: \(d.uri), version: \(d.version ?? -1)")
   }
 
-  /// Closes the document described by `parameters`.
+  /// Closes the document described by `parameters` and analyzes again the open documents of the
+  /// modules depending on its module, which then read its file instead.
   public mutating func close(_ parameters: DidCloseTextDocumentParams) throws {
     let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
     if documents.removeValue(forKey: u) == nil {
       throw LSPError.invalidParameter(message: "Document is not open: \(u)")
     }
+    analyzeDependents(of: u)
   }
 
   /// Returns the open document at `uri` and its program.
@@ -157,7 +167,7 @@ public struct Workspace: Sendable {
   /// - Requires: The standard library has been analyzed.
   func program(scoping d: Document) -> (program: Program, source: SourceFile.ID) {
     if let (project, e) = affiliation(of: d.uri), project.order.contains(e) {
-      let b = projectProgram(scoping: d, in: project, entry: e)
+      let b = projectProgram(scoping: d, inputs: inputs(of: e, in: project, scoping: d))
       return (b.program, b.source)
     }
     let s = SourceFile(name: d.uri.localFileName, contents: d.text)

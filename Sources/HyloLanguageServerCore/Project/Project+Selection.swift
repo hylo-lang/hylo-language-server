@@ -59,8 +59,11 @@ func globMatches(_ pattern: [Character], _ path: [Character]) -> Bool {
     for j in (0 ... path.count).reversed() {
       if p[i] == "*" && i + 1 < p.count && p[i + 1] == "*" {
         let afterStars = (i + 2 < p.count && p[i + 2] == "/") ? i + 3 : i + 2
+        // `**/` matches nothing only at the start of a path segment.
+        let atSegmentStart = j == 0 || path[j - 1] == "/"
         matches[i][j] =
-          matches[afterStars][j] || matches[i + 2][j] || (j < path.count && matches[i][j + 1])
+          (atSegmentStart && matches[afterStars][j]) || matches[i + 2][j]
+          || (j < path.count && matches[i][j + 1])
       } else if p[i] == "*" {
         matches[i][j] = matches[i + 1][j] || (j < path.count && path[j] != "/" && matches[i][j + 1])
       } else if j < path.count && (p[i] == path[j] || (p[i] == "?" && path[j] != "/")) {
