@@ -166,13 +166,16 @@ extension Program {
 
   /// Returns the declaration implementing the requirement to which `r` refers, if any.
   ///
-  /// A requirement inherited through a conformance that defines no witness table, such as one
-  /// required by a trait or one that the front end rejects, has no implementation.
+  /// A requirement inherited through a conformance that defines no witness table of its trait,
+  /// such as one required by a trait or one that the front end rejects, has no implementation.
   private func implementation(of r: DeclarationReference) -> DeclarationIdentity? {
-    guard case .inherited(let w, let d, _) = r, traitRequiring(d) != nil else { return nil }
+    guard case .inherited(let w, let d, _) = r, let t = traitRequiring(d) else { return nil }
     let c = flatCast(
       declaration(maybeReferredToBy: w.value)?.target, to: ConformanceDeclaration.self)
-    return c.flatMap(implementations(maybeDefinedBy:))?.member(implementing: d)?.target
+    guard let table = c.flatMap(implementations(maybeDefinedBy:)),
+      types[table.concept].declaration == t
+    else { return nil }
+    return table.member(implementing: d)?.target
   }
 
   /// Returns the completion of `n` in `context`, qualified as described by `q`, followed by the

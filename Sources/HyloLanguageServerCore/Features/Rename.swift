@@ -57,7 +57,7 @@ extension Workspace {
 
     let sites = dependentPrograms(of: d).flatMap { (p, s) -> [SourceSpan] in
       guard let t = p.declaration(namedAt: params.position, in: s),
-        let identifier = p.identifier(of: t)
+        !isDeclaredInHostStandardLibrary(t, in: p), let identifier = p.identifier(of: t)
       else { return [] }
       return findReferences(of: t, in: p) + [identifier.site]
     }

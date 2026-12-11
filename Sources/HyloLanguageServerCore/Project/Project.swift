@@ -25,8 +25,8 @@ public struct Project: Sendable {
 
   /// The indices of the entries that can be analyzed, each after the entries it imports.
   ///
-  /// An entry cannot be analyzed if one of its imports is unknown, ambiguous, or cyclic, or if it
-  /// imports an entry that cannot be analyzed.
+  /// An entry cannot be analyzed if one of its imports is unknown, ambiguous, or cyclic, if it
+  /// imports an entry that cannot be analyzed, or if it is one of several entries named `Hylo`.
   public let order: [Int]
 
   /// For each entry, the indices of the entries it imports, if they resolve.
@@ -80,8 +80,9 @@ public struct Project: Sendable {
 
   /// Returns the index of the entry of which `u` is a member, if any.
   ///
-  /// An entry listing `u` in its `sources` takes precedence over one whose source root contains
-  /// `u`, and the deepest source root takes precedence over the others.
+  /// The first entry listing `u` in its `sources` takes precedence over the others, an entry
+  /// listing `u` takes precedence over one whose source root contains `u`, and the deepest source
+  /// root takes precedence over the others.
   public func entry(containing u: AbsoluteURL) -> Int? {
     let c = u.pathComponents
     if let i = explicitSources.firstIndex(where: { (s) in s.contains(c) }) { return i }
@@ -114,6 +115,11 @@ public struct Project: Sendable {
     let entriesByName = Dictionary(grouping: ms.indices, by: { (i) in ms[i].name })
     // An entry without a name cannot be imported nor analyzed.
     var valid = ms.map({ (m) in !m.name.isEmpty })
+    // Neither can several standard libraries, which no other entry could tell apart.
+    if let ls = entriesByName[standardLibraryName], ls.count > 1 {
+      for i in ls { valid[i] = false }
+      ds.append(.init(.error, "\(ls.count) modules are named '\(standardLibraryName)'"))
+    }
     let imports = ms.indices.map { (i) -> [Int] in
       ms[i].imports.compactMap { (n) -> Int? in
         let candidates = entriesByName[n] ?? []
@@ -184,6 +190,9 @@ extension AbsoluteURL {
   }
 
 }
+
+/// The name of the module that a project declaring it uses as its standard library.
+let standardLibraryName = "Hylo"
 
 /// Returns the path components of `path` resolved lexically from the directory whose path
 /// components are `directory`.

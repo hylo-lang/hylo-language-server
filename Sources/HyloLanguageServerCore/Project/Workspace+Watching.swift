@@ -11,6 +11,7 @@ extension Workspace {
   /// deleted source joins or leaves the modules whose source roots contain it. An open document
   /// takes the place of its file until it is closed.
   public mutating func invalidate(_ u: AbsoluteURL, _ change: FileChangeType) {
+    diskTexts[u] = nil
     if u.pathComponents.contains(where: Self.ignoredDirectories.contains) { return }
     if u.isManifest {
       if change == .deleted {

@@ -318,4 +318,98 @@ final class WorkspaceProjectTests: XCTestCase {
       [applicationURL, libraryURL, tool].map(\.description).sorted())
   }
 
+  func testEditOfManifestStandardLibraryReachesDependents() throws {
+    let hylo = AbsoluteURL(fromPath: "/w/hylo/hylo.hylo")
+    let app = AbsoluteURL(fromPath: "/w/app/app.hylo")
+    let appText = "fun h() { g() }\n"
+    var w = try workspace(
+      [
+        .init(fromPath: "/w/hylo-project.json"): """
+        { "schemaVersion": 1, "modules": [
+          { "name": "Hylo", "sourceRoot": "hylo" }, { "name": "App", "sourceRoot": "app" }] }
+        """,
+        hylo: "public fun g() {}\n", app: appText,
+      ], standardLibrary: [])
+    try w.open(open(app, appText))
+    XCTAssertTrue(w.open(Document(uri: hylo, version: 0, text: "public fun k() {}\n")))
+    let c = try XCTUnwrap(w.documents[app])
+    XCTAssertEqual(
+      c.program.diagnostics(in: c.source).elements.map(\.message), ["undefined symbol 'g'"])
+  }
+
+  func testSeveralStandardLibrariesDoNotMixIntoTheBundledOne() throws {
+    let a = AbsoluteURL(fromPath: "/w/a/a.hylo")
+    let app = AbsoluteURL(fromPath: "/w/app/app.hylo")
+    let appText = "fun f() -> Int { 1 }\n"
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): """
+      { "schemaVersion": 1, "modules": [
+        { "name": "Hylo", "sourceRoot": "a" }, { "name": "Hylo", "sourceRoot": "b" },
+        { "name": "App", "sourceRoot": "app" }] }
+      """,
+      a: "public fun g() {}\n", .init(fromPath: "/w/b/b.hylo"): "public fun h() {}\n",
+      app: appText,
+    ])
+    try w.open(open(a, "public fun g() {}\n"))
+    try w.open(open(app, appText))
+    let c = try XCTUnwrap(w.documents[a])
+    XCTAssertNotEqual(c.program[c.source.module].name, Module.standardLibraryName)
+    XCTAssertEqual(try diagnostics(of: app, in: w), [])
+  }
+
+  func testSourceListedByTwoModulesIsAMemberOfTheFirst() throws {
+    let b = AbsoluteURL(fromPath: "/w/b.hylo")
+    let text = "import A\n\nfun g() { f() }\n"
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): """
+      { "schemaVersion": 1, "modules": [
+        { "name": "A", "sources": ["s.hylo"] },
+        { "name": "B", "imports": ["A"], "sources": ["s.hylo", "b.hylo"] }] }
+      """,
+      .init(fromPath: "/w/s.hylo"): "public fun f() {}\n", b: text,
+    ])
+    try w.open(open(b, text))
+    XCTAssertEqual(try diagnostics(of: b, in: w), [])
+    let keys = w.typedPrograms.keys.first(where: { (k) in k.last?.name == "B" })
+    XCTAssertEqual(keys?.last?.sources.map(\.url), [b])
+  }
+
+  func testResumedProgramIsMarkedRecentlyUsed() throws {
+    let files: [AbsoluteURL: String] = [
+      .init(fromPath: "/w/hylo-project.json"): """
+      { "schemaVersion": 1, "modules": [
+        { "name": "Lib", "sourceRoot": "lib" },
+        { "name": "Mid", "imports": ["Lib"], "sourceRoot": "mid" },
+        { "name": "App", "imports": ["Mid"], "sourceRoot": "app" },
+        { "name": "Other", "sourceRoot": "other" }] }
+      """,
+      libraryURL: "public fun f() {}\n", .init(fromPath: "/w/mid/mid.hylo"): "public fun g() {}\n",
+      applicationURL: "fun h() {}\n", .init(fromPath: "/w/other/other.hylo"): "fun o() {}\n",
+    ]
+    var w = try workspace(files, standardLibrary: [])
+    for u in [libraryURL, .init(fromPath: "/w/other/other.hylo"), applicationURL] {
+      try w.open(open(u, files[u]!))
+    }
+    XCTAssertEqual(w.typedProgramAges.map({ (k) in k.last!.name }), ["Other", "Lib", "Mid", "App"])
+  }
+
+  func testRenameLeavesTheBundledStandardLibraryOfOtherProjectsAlone() throws {
+    let main = AbsoluteURL(fromPath: "/w/app/main.hylo")
+    let hylo = AbsoluteURL(fromPath: "/w/app/hylo/hylo.hylo")
+    let text = "fun f(x: Bool) {}\n"
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"):
+        #"{ "schemaVersion": 1, "modules": [{ "name": "App", "sources": ["app/main.hylo"] }] }"#,
+      .init(fromPath: "/w/app/hylo-project.json"): """
+      { "schemaVersion": 1, "modules": [
+        { "name": "Hylo", "sourceRoot": "hylo" }, { "name": "App", "sources": ["main.hylo"] }] }
+      """,
+      hylo: "public struct Bool {}\n", main: text,
+    ])
+    try w.open(open(main, text))
+    let (d, p) = site(of: "Bool", in: text, at: main)
+    let e = try w.rename(.init(textDocument: d, position: p, newName: "stop"))
+    XCTAssertEqual(e?.changes?.keys.sorted(), [hylo, main].map(\.description).sorted())
+  }
+
 }

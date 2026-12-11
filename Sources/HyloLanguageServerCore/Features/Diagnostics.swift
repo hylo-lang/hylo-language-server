@@ -49,7 +49,7 @@ extension Workspace {
       let d: Document
       if let o = documents[u] {
         d = o.doc
-      } else if let text = try? fileSystem.contents(of: u) {
+      } else if let text = try? diskText(of: u) {
         d = Document(uri: u, version: nil, text: text)
       } else {
         continue
@@ -82,6 +82,8 @@ extension Workspace {
   /// the distinct roots of its projects, each tagged with the manifest of the first root reporting
   /// it if the module has several variants. A member of a module that cannot be analyzed reports
   /// the errors of its manifest and the parse errors of `d`.
+  ///
+  /// - Requires: `d` is open or has the text of its file.
   private mutating func diagnostics(
     of d: Document, previousResultId: String?
   ) -> DiagnosticResult {
@@ -97,6 +99,7 @@ extension Workspace {
       h.combine(r.inputs?.last)
       if r.inputs == nil { h.combine(r.project.diagnostics) }
     }
+    for case let keys? in roots.map(\.inputs) { cacheDiskTexts(of: keys) }
     let id = resultIdentifier(h)
     if id == previousResultId { return .init(resultId: id, items: nil) }
 

@@ -29,6 +29,7 @@ extension Workspace {
     projects = [:]
     sourceRootFiles = [:]
     manifestDiagnostics = [:]
+    diskTexts = [:]
     for u in found { load(manifestAt: u) }
     for d in documents.values.map(\.doc) { analyze(d) }
   }
@@ -167,9 +168,10 @@ extension Workspace {
     // Resume from the longest typed prefix available.
     var start = dependencies.count
     while start > 0, typedPrograms[Array(dependencies.prefix(start))] == nil { start -= 1 }
+    let resumed = Array(dependencies.prefix(start))
     var p =
       start > 0
-      ? typedPrograms[Array(dependencies.prefix(start))]!
+      ? typedPrograms[resumed]!
       : (usesHostLibrary ? standardLibrary! : Program(forTesting: true))
 
     var module: Module.ID? = nil
@@ -192,7 +194,7 @@ extension Workspace {
     }
     return ProjectProgram(
       program: p, module: module!, source: p.sourceFile(named: d.uri.localFileName)!,
-      dependencies: dependencies, prefix: prefix!)
+      dependencies: dependencies, prefix: prefix!, resumed: resumed)
   }
 
   /// Returns the locations of the sources of entry `i` of `project`, `extra` included if it is a
@@ -204,7 +206,10 @@ extension Workspace {
   ) -> [AbsoluteURL] {
     // The URL of each source, by path components.
     var urls: [[String]: AbsoluteURL] = [:]
-    for c in project.explicitSources(of: i) { urls[c] = AbsoluteURL(fromComponents: c) }
+    for c in project.explicitSources(of: i) {
+      let u = AbsoluteURL(fromComponents: c)
+      if project.entry(containing: u) == i { urls[c] = u }
+    }
     for u in sourceRootFiles[project.manifestURL]?[i] ?? [] { urls[u.pathComponents] = u }
     for u in documents.keys where project.entry(containing: u) == i { urls[u.pathComponents] = u }
     if let u = extra, project.entry(containing: u) == i { urls[u.pathComponents] = u }
@@ -222,12 +227,25 @@ extension Workspace {
       if u == d.uri { return .init(url: u, text: d.text) }
       if let o = documents[u] { return .init(url: u, text: o.doc.text) }
       do {
-        return .init(url: u, text: try fileSystem.contents(of: u))
+        return .init(url: u, text: try diskText(of: u))
       } catch {
         logger.error("Cannot read \(u): \(error)")
         return nil
       }
     }
+  }
+
+  /// Returns the text of the closed file at `u`, from `diskTexts` if it is there, or else from
+  /// `fileSystem`.
+  func diskText(of u: AbsoluteURL) throws -> String {
+    try diskTexts[u] ?? fileSystem.contents(of: u)
+  }
+
+  /// Stores the texts of the sources of `keys` that are not open in `diskTexts`.
+  ///
+  /// - Requires: The text of each source of `keys` that is not open is the text of its file.
+  mutating func cacheDiskTexts(of keys: [ModuleInputs]) {
+    for s in keys.flatMap(\.sources) where documents[s.url] == nil { diskTexts[s.url] = s.text }
   }
 
   /// Stores `p` as the typed program of the modules whose inputs are `key`, marking it most
@@ -264,6 +282,10 @@ struct ProjectProgram {
   /// The program of the modules other than the last, typed.
   let prefix: Program
 
+  /// The inputs of the typed program from which `program` was built, a prefix of `dependencies`
+  /// that is empty if it was built from scratch.
+  let resumed: [ModuleInputs]
+
 }
 
 extension AbsoluteURL {
@@ -274,9 +296,6 @@ extension AbsoluteURL {
   }
 
 }
-
-/// The name of the module that a project declaring it uses as its standard library.
-private let standardLibraryName = "Hylo"
 
 extension Project {
 

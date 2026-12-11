@@ -55,6 +55,12 @@ public struct Workspace: Sendable {
   /// The keys of `typedPrograms`, least recently used first.
   var typedProgramAges: [[ModuleInputs]] = []
 
+  /// The texts of closed files read from `fileSystem`, by location.
+  ///
+  /// A text is forgotten when `invalidate(_:_:)` reports a change of its file, when its document
+  /// is closed, and when the workspace is configured.
+  var diskTexts: [AbsoluteURL: String] = [:]
+
   /// `true` iff the client renders the label details of completion items.
   private(set) var isLabelDetailsSupported = false
 
@@ -139,7 +145,7 @@ public struct Workspace: Sendable {
     var found = false
     for o in documents.values where o.url != u {
       if let (q, f) = affiliation(of: o.url), q.order.contains(f),
-        let i = q.entry(containing: u), q.down(f).contains(i)
+        let i = q.entry(containing: u), q.scope(of: f).contains(i)
       {
         analyze(o.doc)
         found = true
@@ -180,6 +186,7 @@ public struct Workspace: Sendable {
       return (p, p.sourceFile(named: d.uri.localFileName)!)
     }
     let b = projectProgram(scoping: d, inputs: keys)
+    remember(b.resumed, typedAs: typedPrograms[b.resumed])
     remember(b.dependencies, typedAs: b.prefix)
     var p = b.program
     type(b.module, of: &p)
@@ -213,6 +220,8 @@ public struct Workspace: Sendable {
     if documents.removeValue(forKey: u) == nil {
       throw LSPError.invalidParameter(message: "Document is not open: \(u)")
     }
+    // The client may have written the file in the meantime.
+    diskTexts[u] = nil
     analyzeDependents(of: u)
   }
 

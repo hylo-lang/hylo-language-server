@@ -210,4 +210,21 @@ final class WorkspaceDiagnosticsTests: XCTestCase {
     XCTAssert(json.contains(#""version":null"#), json)
   }
 
+  func testClosedFilesAreReadAgainOnlyAfterTheirChangeIsReported() throws {
+    var w = try projectWorkspace(files())
+    try w.open(didOpen(applicationURL, application))
+    let first = w.diagnostics(WorkspaceDiagnosticParams())
+    let previous = first.items.map({ (i) in PreviousResultId(uri: i.uri, value: i.resultId!) })
+
+    var fs = w.fileSystem as! InMemoryFileSystem
+    fs.files[libraryURL] = (library + "public fun g() -> Int { missing }\n", nil)
+    w.fileSystem = fs
+    let second = w.diagnostics(WorkspaceDiagnosticParams(previousResultIds: previous))
+    XCTAssertEqual(second.items.map(\.kind), [.unchanged, .unchanged, .unchanged])
+
+    w.invalidate(libraryURL, .changed)
+    let third = w.diagnostics(WorkspaceDiagnosticParams(previousResultIds: previous))
+    XCTAssertEqual(third.items.last?.items?.map(\.message), ["undefined symbol 'missing'"])
+  }
+
 }

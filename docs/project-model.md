@@ -26,11 +26,12 @@ project are analyzed alone, on the standard library bundled with the server.
   it `imports` directly, its `sources`, and its `sourceRoot`.
 
 The server reports problems as diagnostics of the manifest: errors for an
-unreadable or invalid manifest, an empty name, a repeated `originTarget`, and an
-unknown, ambiguous (several modules of that name), or cyclic import; warnings for
-modules sharing sources or overlapping source roots; information for fields it
-ignores. The schema is strict, to catch typos in hand-written manifests, whereas the
-server ignores unknown fields so that a build system may write more.
+unreadable or invalid manifest, an empty name, a repeated `originTarget`, several
+modules named `Hylo`, and an unknown, ambiguous (several modules of that name), or
+cyclic import; warnings for modules sharing sources or overlapping source roots;
+information for fields it ignores. The schema is strict, to catch typos in
+hand-written manifests, whereas the server ignores unknown fields so that a build
+system may write more.
 
 ## Membership
 
@@ -38,9 +39,9 @@ Membership is lexical: relative paths resolve from the manifest's directory, `.`
 `..` are resolved without the file system, and symbolic links are not followed.
 A file is a member of a module if the module lists it in `sources` or if it is a
 `.hylo` file under the module's `sourceRoot`. When several modules of one manifest
-claim a file, `sources` wins over `sourceRoot` and the deepest `sourceRoot` wins
-over the others. A new file under a `sourceRoot` joins its module as soon as it is
-opened or reported created.
+claim a file, the first module listing it in `sources` wins, `sources` wins over
+`sourceRoot`, and the deepest `sourceRoot` wins over the others. A new file under a
+`sourceRoot` joins its module as soon as it is opened or reported created.
 
 A module that imports an unknown, ambiguous, or cyclic module, directly or not, is
 excluded: its documents report the manifest's errors and their parse errors.
@@ -49,9 +50,9 @@ excluded: its documents report the manifest's errors and their parse errors.
 
 A project with exactly one module named `Hylo` uses it as its standard library:
 every other module imports it implicitly, and it and the modules it imports do not.
-Otherwise the server uses its own standard library, which may differ from the one
-of the build's toolchain. Declarations of the server's standard library cannot be
-renamed.
+Several modules named `Hylo` are excluded. Otherwise the server uses its own
+standard library, which may differ from the one of the build's toolchain.
+Declarations of the server's standard library cannot be renamed.
 
 ## Discovery
 

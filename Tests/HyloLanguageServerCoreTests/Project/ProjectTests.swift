@@ -41,6 +41,15 @@ final class ProjectTests: XCTestCase {
     XCTAssertEqual(p.diagnostics.map(\.severity), [.error, .error, .error])
   }
 
+  func testSeveralStandardLibrariesAreExcluded() {
+    let p = project([
+      .init(name: "Hylo"), .init(name: "Hylo"), .init(name: "App"), .init(name: "Main"),
+      .init(name: "Main"),
+    ])
+    XCTAssertEqual(p.order, [2, 3, 4])
+    XCTAssertEqual(p.diagnostics, [.init(.error, "2 modules are named 'Hylo'")])
+  }
+
   func testMembershipIsLexical() {
     let p = project([
       .init(name: "A", sources: ["../shared/x.hylo", "./lib/y.hylo"]),
