@@ -1,4 +1,5 @@
 import FrontEnd
+import JSONRPC
 import LanguageServerProtocol
 
 extension Workspace {

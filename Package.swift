@@ -5,6 +5,7 @@ import Foundation
 import PackageDescription
 
 let commonCompileSettings: [SwiftSetting] = [
+  .enableUpcomingFeature("MemberImportVisibility")
   // .unsafeFlags(["-warnings-as-errors"])
   // .enableExperimentalFeature("StrictConcurrency")
   // .unsafeFlags(["-strict-concurrency=complete", "-warn-concurrency"])
@@ -93,7 +94,8 @@ let package = Package(
         "LanguageServerProtocol",
         .product(name: "HyloFrontEnd", package: "hylo-new"),
         .product(name: "HyloStandardLibrary", package: "hylo-new"),
-      ]
+      ],
+      swiftSettings: commonCompileSettings
     ),
 
     .testTarget(
@@ -106,7 +108,8 @@ let package = Package(
         "LanguageServer",
         "LanguageServerProtocol",
         "Semaphore",
-      ]
+      ],
+      swiftSettings: commonCompileSettings
     ),
 
     .testTarget(
@@ -114,9 +117,12 @@ let package = Package(
       dependencies: [
         "HyloLanguageServerCore",
         "JSONRPC",
+        "LanguageServerProtocol",
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "HyloFrontEnd", package: "hylo-new"),
         .product(name: "HyloStandardLibrary", package: "hylo-new"),
       ],
+      swiftSettings: commonCompileSettings
     ),
   ]
 )

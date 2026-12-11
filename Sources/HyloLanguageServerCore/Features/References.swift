@@ -14,7 +14,7 @@ extension Workspace {
       p.declaration(namedAt: params.position, in: s).map({ (t) in findReferences(of: t, in: p) })
         ?? []
     }
-    return Array(sites.map(Location.init).uniqued())
+    return deduplicated(sites.map(Location.init))
   }
 
   func findReferences(
@@ -26,6 +26,12 @@ extension Workspace {
       .map { program[$0].name.site }
   }
 
+}
+
+/// Returns the elements of `xs` without duplicates, preserving their first occurrence.
+func deduplicated<T: Hashable>(_ xs: some Sequence<T>) -> [T] {
+  var seen = Set<T>()
+  return xs.filter({ (x) in seen.insert(x).inserted })
 }
 
 extension Program {

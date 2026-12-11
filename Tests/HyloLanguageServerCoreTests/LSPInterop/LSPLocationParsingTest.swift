@@ -1,4 +1,6 @@
 import FrontEnd
+import HyloLanguageServerCore
+import JSONRPC
 import LanguageServerProtocol
 import XCTest
 

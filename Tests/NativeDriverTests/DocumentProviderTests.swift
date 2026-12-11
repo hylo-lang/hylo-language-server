@@ -1,5 +1,6 @@
 import Foundation
 import HyloLanguageServerCore
+import JSONRPC
 import LanguageServerProtocol
 import Logging
 import XCTest

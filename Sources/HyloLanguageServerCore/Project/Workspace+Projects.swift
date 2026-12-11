@@ -1,6 +1,7 @@
 import FrontEnd
 import JSONRPC
 import LanguageServerProtocol
+import Logging
 
 extension Workspace {
 
@@ -151,7 +152,7 @@ extension Workspace {
       keys += p.roots(dependingOn: e).map({ (r) in inputs(of: r, in: p, scoping: d.doc) })
     }
     if keys.isEmpty { return [(d.program, d.source)] }
-    return keys.uniqued().map({ (k) in typedProgram(scoping: d.doc, inputs: k) })
+    return deduplicated(keys).map({ (k) in typedProgram(scoping: d.doc, inputs: k) })
   }
 
   /// Returns the program of the modules whose inputs are `keys`, in which the last module is scoped

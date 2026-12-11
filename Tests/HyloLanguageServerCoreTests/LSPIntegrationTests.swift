@@ -1,3 +1,4 @@
+import FrontEnd
 import LanguageServerProtocol
 import Logging
 import StandardLibrary

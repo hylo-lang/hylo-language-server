@@ -1,5 +1,6 @@
 import FrontEnd
 import LanguageServerProtocol
+import Logging
 import XCTest
 
 @testable import HyloLanguageServerCore
