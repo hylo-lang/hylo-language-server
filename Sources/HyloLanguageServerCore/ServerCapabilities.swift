@@ -26,7 +26,7 @@ private let serverCapabilities: ServerCapabilities = {
     ))
 
   c.diagnosticProvider = .optionA(
-    DiagnosticOptions(interFileDependencies: false, workspaceDiagnostics: false))
+    DiagnosticOptions(interFileDependencies: true, workspaceDiagnostics: false))
 
   c.completionProvider = CompletionOptions(
     workDoneProgress: false, triggerCharacters: ["."], allCommitCharacters: nil,

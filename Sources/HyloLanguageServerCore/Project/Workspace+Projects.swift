@@ -64,7 +64,8 @@ extension Workspace {
 
   /// Returns `true` iff the directory at `u` is scanned for manifests and sources.
   private static func isScanned(_ u: AbsoluteURL) -> Bool {
-    u.pathComponents.last != ".git"
+    guard let name = u.pathComponents.last else { return true }
+    return name != ".git" && name != "node_modules"
   }
 
   /// Returns the primary project of the document at `u` and the index of its entry containing
@@ -85,7 +86,8 @@ extension Workspace {
   /// - Requires: `d` is a member of entry `e`, which is in `project.order`.
   func inputs(of e: Int, in project: Project, scoping d: Document) -> [ModuleInputs] {
     let ms = project.manifest.modules
-    let library = project.order.first(where: { (i) in ms[i].name == standardLibraryName })
+    let libraries = project.order.filter({ (i) in ms[i].name == standardLibraryName })
+    let library = libraries.count == 1 ? libraries[0] : nil
     // The standard library and its imports, which do not import it implicitly.
     let base = library.map(project.down) ?? []
     let entries =
