@@ -18,7 +18,7 @@ struct HyloLspCommand: AsyncParsableCommand {
   // These are VS Code compatible transport flags:
 
   @Flag(help: "Stdio transport")
-  var stdio: Bool = true  // Obsolete, kept for compatibility
+  var stdio: Bool = false  // Obsolete, kept for compatibility: stdio is always used
 
   @Option(help: "Path to the Hylo standard library")
   var stdlibPath: String = bundledStandardLibrarySources.path
