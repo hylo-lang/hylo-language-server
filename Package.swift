@@ -102,7 +102,10 @@ let package = Package(
         "hylo-language-server",
         "HyloLanguageServerCore",
         .product(name: "Logging", package: "swift-log"),
+        "JSONRPC",
+        "LanguageServer",
         "LanguageServerProtocol",
+        "Semaphore",
       ]
     ),
 

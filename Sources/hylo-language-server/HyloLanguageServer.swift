@@ -18,7 +18,7 @@ func serveLanguageServer(
     Workspace(standardLibrary: sources, logger: logger, fileSystem: DiskFileSystem()))
   let requestHandler = HyloRequestHandler(logger: logger, documents: documents)
   let connection = JSONRPCClientConnection(
-    channel.answering("workspace/diagnostic") { (id, message) in
+    channel.bypassing("workspace/diagnostic") { (id, message) in
       let r: Result<WorkspaceDiagnosticReport, AnyJSONRPCResponseError>
       do {
         let m = try JSONDecoder().decode(
@@ -32,8 +32,8 @@ func serveLanguageServer(
   let exitSemaphore = AsyncSemaphore(value: 0)
 
   let dispatcher = createLSPEventDispatcher(
-    exitSemaphore: exitSemaphore, connection: connection, documents: documents,
-    requestHandler: requestHandler, logger: logger)
+    exitSemaphore: exitSemaphore, connection: connection, channel: channel,
+    documents: documents, requestHandler: requestHandler, logger: logger)
 
   await dispatcher.run()
   logger.debug("dispatcher completed")
@@ -43,11 +43,12 @@ func serveLanguageServer(
 
 /// Creates the dispatcher that dispatches events to different event handlers.
 private func createLSPEventDispatcher(
-  exitSemaphore: AsyncSemaphore, connection: JSONRPCClientConnection,
+  exitSemaphore: AsyncSemaphore, connection: JSONRPCClientConnection, channel: DataChannel,
   documents: DocumentProvider, requestHandler: HyloRequestHandler, logger: Logger
 ) -> EventDispatcher {
   let notificationHandler = HyloNotificationHandler(
-    connection: connection, logger: logger, documents: documents, exitSemaphore: exitSemaphore)
+    connection: connection, channel: channel, logger: logger, documents: documents,
+    exitSemaphore: exitSemaphore)
 
   let errorHandler = HyloErrorHandler(logger: logger)
 

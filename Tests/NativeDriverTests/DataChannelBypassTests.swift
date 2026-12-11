@@ -4,14 +4,14 @@ import XCTest
 
 @testable import hylo_language_server
 
-/// Tests of the channel answering requests that the protocol library does not decode.
-final class DataChannelAnsweringTests: XCTestCase {
+/// Tests of the messages bypassing the protocol library.
+final class DataChannelBypassTests: XCTestCase {
 
   func testRequestsForMethodAreAnsweredAndOthersPassedOn() async throws {
     let written = Written()
     let (input, client) = DataChannel.DataSequence.makeStream()
     let c = DataChannel(writeHandler: { (d) in await written.append(d) }, dataSequence: input)
-      .answering("workspace/diagnostic") { (id, m) in
+      .bypassing("workspace/diagnostic") { (id, m) in
         Data(
           #"{"answered":\#(String(decoding: try! JSONEncoder().encode(id), as: UTF8.self))}"#.utf8)
       }
@@ -34,6 +34,28 @@ final class DataChannelAnsweringTests: XCTestCase {
     }
     let answers = await written.data
     XCTAssertEqual(answers, [framed(Data(#"{"answered":7}"#.utf8))])
+  }
+
+  func testResponsesToSentRequestsAreDropped() async throws {
+    let written = Written()
+    let (input, client) = DataChannel.DataSequence.makeStream()
+    let raw = DataChannel(writeHandler: { (d) in await written.append(d) }, dataSequence: input)
+    let c = raw.bypassing("workspace/diagnostic") { (_, _) in Data() }
+
+    try await raw.sendRequest("workspace/diagnostic/refresh")
+    let data = await written.data
+    let sent = try XCTUnwrap(data.first)
+    let body = sent[try XCTUnwrap(sent.firstRange(of: Data("\r\n\r\n".utf8))).upperBound...]
+    let request = try JSONDecoder().decode(AnyJSONRPCRequest.self, from: body)
+    XCTAssertEqual(request.method, "workspace/diagnostic/refresh")
+
+    let id = String(decoding: try JSONEncoder().encode(request.id), as: UTF8.self)
+    let other = Data(#"{"jsonrpc":"2.0","id":"x","result":null}"#.utf8)
+    client.yield(framed(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":null}"#.utf8)) + framed(other))
+    client.finish()
+    var passed: [Data] = []
+    for await d in c.dataSequence { passed.append(d) }
+    XCTAssertEqual(passed.reduce(Data(), +), framed(other))
   }
 
   /// Returns `m` with its header.

@@ -218,6 +218,75 @@ final class MessageServerTests: XCTestCase {
     XCTAssertEqual(output, [try response(id: 1, w.diagnostics(p))])
   }
 
+  func testWatchedFilesConfigureProjectsFromTheTextsOfOpenedFiles() throws {
+    let (manifest, lib, app) = (
+      "file:///w/hylo-project.json", "file:///w/lib/lib.hylo", "file:///w/app/main.hylo"
+    )
+    var s = try projectServer()
+    for (u, t) in [
+      (manifest, projectManifest), (lib, "public fun double(x: Int) -> Int { x + x }\n"),
+      (app, "import Lib\n\nfun f() -> Int { double(2) }\n"),
+    ] {
+      _ = try s.handle(notification("textDocument/didOpen", didOpen(text: t, at: u)))
+    }
+    XCTAssertNotEqual(try pulledDiagnostics(of: app, from: &s), [])
+
+    let created = DidChangeWatchedFilesParams(
+      changes: [manifest, lib, app].map({ (u) in FileEvent(uri: u, type: .created) }))
+    let output = try messages(s.handle(notification("workspace/didChangeWatchedFiles", created)))
+    XCTAssertEqual(
+      output.map({ (m) in m["method"] }),
+      ["workspace/diagnostic/refresh", "workspace/semanticTokens/refresh"])
+    XCTAssertEqual(try pulledDiagnostics(of: app, from: &s), [])
+
+    // A closed file keeps its last text until it is deleted.
+    _ = try s.handle(
+      notification(
+        "textDocument/didClose", DidCloseTextDocumentParams(textDocument: .init(uri: lib))))
+    XCTAssertEqual(try pulledDiagnostics(of: app, from: &s), [])
+    let deleted = DidChangeWatchedFilesParams(changes: [FileEvent(uri: lib, type: .deleted)])
+    _ = try s.handle(notification("workspace/didChangeWatchedFiles", deleted))
+    XCTAssertNotEqual(try pulledDiagnostics(of: app, from: &s), [])
+  }
+
+  func testDependencyEditRefreshesSemanticTokens() throws {
+    let (manifest, lib, app) = (
+      "file:///w/hylo-project.json", "file:///w/lib/lib.hylo", "file:///w/app/main.hylo"
+    )
+    var s = try projectServer()
+    let texts = [
+      (manifest, projectManifest), (lib, "public fun double(x: Int) -> Int { x + x }\n"),
+      (app, "import Lib\n\nfun f() -> Int { double(2) }\n"),
+    ]
+    for (u, t) in texts {
+      _ = try s.handle(notification("textDocument/didOpen", didOpen(text: t, at: u)))
+    }
+    _ = try s.handle(
+      notification(
+        "workspace/didChangeWatchedFiles",
+        DidChangeWatchedFilesParams(changes: [FileEvent(uri: manifest, type: .created)])))
+    func edit(_ u: String) throws -> [JSONValue?] {
+      let p = DidChangeTextDocumentParams(
+        textDocument: VersionedTextDocumentIdentifier(uri: u, version: 1),
+        contentChanges: [.init(range: nil, rangeLength: nil, text: "\n")])
+      return try messages(s.handle(notification("textDocument/didChange", p))).map { (m) in
+        m["method"]
+      }
+    }
+    XCTAssertEqual(try edit(lib), ["workspace/semanticTokens/refresh"])
+    XCTAssertEqual(try edit(app), [])
+  }
+
+  func testConfigurationChangeIsAppliedAndRefreshes() throws {
+    var s = try projectServer()
+    let p = DidChangeConfigurationParams(
+      settings: .hash(["hylo": .hash(["preferredManifests": .array([.string("x/*")])])]))
+    let output = try messages(s.handle(notification("workspace/didChangeConfiguration", p)))
+    XCTAssertEqual(output.count, 2)
+    XCTAssertEqual(output.first?["method"], "workspace/diagnostic/refresh")
+    XCTAssertNotNil(output.first?["id"])
+  }
+
   /// Checks that every request, about random positions in random documents, is answered as the
   /// core answers it, failures included.
   ///
@@ -380,6 +449,42 @@ final class MessageServerTests: XCTestCase {
   private func didOpen(text: String, at u: String? = nil) -> DidOpenTextDocumentParams {
     DidOpenTextDocumentParams(
       textDocument: TextDocumentItem(uri: u ?? uri, languageId: "hylo", version: 0, text: text))
+  }
+
+  /// The manifest of a library and an application importing it, at `/w`.
+  private let projectManifest = """
+    { "schemaVersion": 1, "modules": [
+      { "name": "Lib", "sourceRoot": "lib" },
+      { "name": "App", "imports": ["Lib"], "sourceRoot": "app" }] }
+    """
+
+  /// Returns a server with the bundled standard library, initialized by a client of the folder
+  /// `/w` pulling diagnostics and refreshing them and semantic tokens.
+  private func projectServer() throws -> MessageServer {
+    var s = MessageServer(standardLibrary: try bundledStandardLibrary())
+    let p = InitializeParams(
+      processId: nil, locale: nil, rootPath: nil, rootUri: "file:///w",
+      initializationOptions: nil,
+      capabilities: ClientCapabilities(
+        workspace: .init(
+          applyEdit: false, workspaceEdit: nil, didChangeConfiguration: nil,
+          didChangeWatchedFiles: nil, symbol: nil, executeCommand: nil, workspaceFolders: nil,
+          configuration: nil, semanticTokens: .init(refreshSupport: true)),
+        textDocument: TextDocumentClientCapabilities(
+          diagnostic: .init(relatedDocumentSupport: false)),
+        window: nil, general: nil, experimental: nil),
+      trace: nil, workspaceFolders: nil)
+    _ = try s.handle(request(id: 0, "initialize", p))
+    return s
+  }
+
+  /// Returns the diagnostics of the document at `u` pulled from `s`.
+  private func pulledDiagnostics(of u: DocumentUri, from s: inout MessageServer) throws
+    -> JSONValue?
+  {
+    let p = DocumentDiagnosticParams(textDocument: .init(uri: u))
+    return try messages(s.handle(request(id: 1, "textDocument/diagnostic", p))).last?["result"]?[
+      "items"]
   }
 
   /// Returns the parameters pulling the diagnostics of the document under test, whose previous

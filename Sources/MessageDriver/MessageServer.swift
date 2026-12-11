@@ -15,6 +15,10 @@ import Synchronization
 ///
 /// The client pulls diagnostics with `textDocument/diagnostic` and `workspace/diagnostic`.
 ///
+/// The server has no file system: it reads the last text the client sent for each file, which
+/// remains after the file is closed until the client reports it deleted. The client reports the
+/// files it creates, changes or deletes with `workspace/didChangeWatchedFiles`.
+///
 /// An instance is not copyable, because its log messages go to the client through state it does
 /// not own alone.
 public struct MessageServer: ~Copyable {
@@ -27,6 +31,15 @@ public struct MessageServer: ~Copyable {
 
   /// The messages to send to the client with the next answer.
   private let outbox: Outbox
+
+  /// The last text the client sent for each file, in order of arrival.
+  private var files = InMemoryFileSystem()
+
+  /// The number of texts of files the client sent.
+  private var writeCount = 0
+
+  /// The number of requests sent to the client.
+  private var requestCount = 0
 
   /// Creates an instance analyzing documents with the standard library `sources`, sending log
   /// messages of at least `logLevel` to the client.
@@ -146,16 +159,55 @@ public struct MessageServer: ~Copyable {
     }
   }
 
+  /// Stores the text of the open document at `uri` as the contents of its file.
+  private mutating func store(_ uri: DocumentUri) throws {
+    let u = try AbsoluteURL(fromUrlString: uri)
+    guard let d = workspace.openDocument(at: u) else { return }
+    // Arrival order stands for modification time, by which equally near manifests are ordered.
+    writeCount += 1
+    files.files[u] = (d.text, Date(timeIntervalSinceReferenceDate: Double(writeCount)))
+    workspace.fileSystem = files
+  }
+
+  /// Asks the client to pull semantic tokens again, and diagnostics too iff `diagnostics` is
+  /// `true`, if it supports it.
+  private mutating func refresh(diagnostics: Bool) {
+    for m in workspace.refreshMethods(diagnostics: diagnostics) {
+      requestCount += 1
+      let r = JSONRPCRequest<JSONValue>(id: .stringId("hylo-\(requestCount)"), method: m)
+      outbox.post(encoded(r))
+    }
+  }
+
   /// Handles the notification of `method` encoded in `message`.
   private mutating func notice(_ method: String, in message: Data) {
     do {
       switch method {
       case "textDocument/didOpen":
-        try workspace.open(parameters(of: message) as DidOpenTextDocumentParams)
+        let p: DidOpenTextDocumentParams = try parameters(of: message)
+        try workspace.open(p)
+        try store(p.textDocument.uri)
       case "textDocument/didChange":
-        try workspace.change(parameters(of: message))
+        let p: DidChangeTextDocumentParams = try parameters(of: message)
+        let dependentsChanged = try workspace.change(p)
+        try store(p.textDocument.uri)
+        if dependentsChanged { refresh(diagnostics: false) }
       case "textDocument/didClose":
         try workspace.close(parameters(of: message))
+      case "workspace/didChangeWatchedFiles":
+        let p: DidChangeWatchedFilesParams = try parameters(of: message)
+        for c in p.changes {
+          let u = try AbsoluteURL(fromUrlString: c.uri)
+          if c.type == .deleted {
+            files.files[u] = nil
+            workspace.fileSystem = files
+          }
+          workspace.invalidate(u, c.type)
+        }
+        refresh(diagnostics: true)
+      case "workspace/didChangeConfiguration":
+        workspace.changeConfiguration(try parameters(of: message))
+        refresh(diagnostics: true)
       default:
         break  // Other notifications do not concern the server.
       }

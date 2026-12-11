@@ -26,7 +26,15 @@ public struct Workspace: Sendable {
   let logger: Logger
 
   /// The files read besides open documents.
-  let fileSystem: any FileSystem
+  ///
+  /// Replacing it does not affect the projects until `invalidate(_:_:)` reports the changes.
+  public var fileSystem: any FileSystem
+
+  /// The workspace folders.
+  var folders: [AbsoluteURL] = []
+
+  /// The manifests named by the client, outside every workspace folder.
+  var configuredManifests: [AbsoluteURL] = []
 
   /// The projects of the workspace, by location of their manifest.
   var projects: [AbsoluteURL: Project] = [:]
@@ -53,6 +61,18 @@ public struct Workspace: Sendable {
   /// `true` iff the client accepts completion items that insert snippets.
   private(set) var isSnippetSupported = false
 
+  /// `true` iff the client accepts `workspace/diagnostic/refresh` requests.
+  ///
+  /// The capability is not decoded by `LanguageServerProtocol`, so clients pulling diagnostics
+  /// are assumed to have it.
+  public private(set) var isDiagnosticRefreshSupported = false
+
+  /// `true` iff the client accepts `workspace/semanticTokens/refresh` requests.
+  public private(set) var isSemanticTokensRefreshSupported = false
+
+  /// `true` iff the client accepts registrations for `workspace/didChangeWatchedFiles`.
+  public private(set) var isWatchedFilesRegistrationSupported = false
+
   /// Creates an instance analyzing documents with the standard library `sources`, reading
   /// project files from `fileSystem` and logging to `logger`.
   public init(
@@ -70,12 +90,21 @@ public struct Workspace: Sendable {
     let c = parameters.capabilities.textDocument?.completion?.completionItem
     isLabelDetailsSupported = c?.labelDetailsSupport ?? false
     isSnippetSupported = c?.snippetSupport ?? false
-    let options = InitializationOptions(parameters.initializationOptions)
-    preferredManifests = options.preferredManifests
+    let w = parameters.capabilities.workspace
+    isDiagnosticRefreshSupported = parameters.capabilities.textDocument?.diagnostic != nil
+    isSemanticTokensRefreshSupported = w?.semanticTokens?.refreshSupport ?? false
+    isWatchedFilesRegistrationSupported = w?.didChangeWatchedFiles?.dynamicRegistration ?? false
+    let options = ProjectOptions(parameters.initializationOptions)
+    preferredManifests = options.preferredManifests ?? []
     let roots = parameters.workspaceFolders?.map(\.uri) ?? [parameters.rootUri].compactMap({ $0 })
     let folders = roots.compactMap({ (u) in try? AbsoluteURL(fromUrlString: u) })
-    configure(folders: folders, manifests: options.projectManifests)
+    configure(folders: folders, manifests: options.projectManifests ?? [])
     return initializationResponse
+  }
+
+  /// Returns the open document at `u`, if any.
+  public func openDocument(at u: AbsoluteURL) -> Document? {
+    documents[u]?.doc ?? openManifests[u]
   }
 
   /// `true` iff the document at `uri` is open.
@@ -89,29 +118,34 @@ public struct Workspace: Sendable {
   }
 
   /// Opens `d`, replacing the document at its URI, if any, and analyzes again the open documents
-  /// of the modules depending on the module of `d`.
+  /// of the modules depending on the module of `d`, returning `true` iff there are such documents.
   ///
   /// A manifest is only kept as text, from which its diagnostics are computed; the project it
   /// describes changes when its file does.
-  public mutating func open(_ d: Document) {
+  @discardableResult
+  public mutating func open(_ d: Document) -> Bool {
     if d.uri.isManifest {
       openManifests[d.uri] = d
-      return
+      return false
     }
     analyze(d)
-    analyzeDependents(of: d.uri)
+    return analyzeDependents(of: d.uri)
   }
 
   /// Analyzes again the open documents other than the one at `u` whose programs contain a module
-  /// of which `u` is a member.
-  private mutating func analyzeDependents(of u: AbsoluteURL) {
+  /// of which `u` is a member, returning `true` iff there are such documents.
+  @discardableResult
+  mutating func analyzeDependents(of u: AbsoluteURL) -> Bool {
+    var found = false
     for o in documents.values where o.url != u {
       if let (q, f) = affiliation(of: o.url), q.order.contains(f),
         let i = q.entry(containing: u), q.down(f).contains(i)
       {
         analyze(o.doc)
+        found = true
       }
     }
+    return found
   }
 
   /// Analyzes `d` and stores it as an open document.
@@ -158,15 +192,17 @@ public struct Workspace: Sendable {
     if standardLibrary == nil { standardLibrary = analyzedStandardLibrary() }
   }
 
-  /// Applies the changes described by `parameters` to an open document.
-  public mutating func change(_ parameters: DidChangeTextDocumentParams) throws {
+  /// Applies the changes described by `parameters` to an open document, returning `true` iff
+  /// other open documents depend on it and were analyzed again.
+  @discardableResult
+  public mutating func change(_ parameters: DidChangeTextDocumentParams) throws -> Bool {
     let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
     guard var d = documents[u]?.doc ?? openManifests[u] else {
       throw LSPError.invalidParameter(message: "Document is not open: \(u)")
     }
     try d.applyChanges(parameters.contentChanges, version: parameters.textDocument.version)
-    open(d)
     logger.debug("Updated changed document: \(d.uri), version: \(d.version ?? -1)")
+    return open(d)
   }
 
   /// Closes the document described by `parameters` and analyzes again the open documents of the

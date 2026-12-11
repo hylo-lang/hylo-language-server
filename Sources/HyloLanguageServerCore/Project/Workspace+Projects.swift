@@ -12,6 +12,8 @@ extension Workspace {
   ///
   /// - Complexity: One scan of each folder and source root.
   public mutating func configure(folders: [AbsoluteURL], manifests: [AbsoluteURL]) {
+    self.folders = folders
+    self.configuredManifests = manifests
     var found = Set(manifests)
     for f in folders {
       do {
@@ -30,12 +32,18 @@ extension Workspace {
     for d in documents.values.map(\.doc) { analyze(d) }
   }
 
-  /// Reads the manifest at `u` and adds its project, if the manifest can be used.
-  private mutating func load(manifestAt u: AbsoluteURL) {
+  /// Reads the manifest at `u` and replaces its project, if the manifest can be used.
+  ///
+  /// A project whose manifest no longer decodes is kept as it was, so that its documents are
+  /// not analyzed alone while its manifest is being edited; one whose manifest cannot be read is
+  /// removed.
+  mutating func load(manifestAt u: AbsoluteURL) {
     let text: String
     do {
       text = try fileSystem.contents(of: u)
     } catch {
+      projects[u] = nil
+      sourceRootFiles[u] = nil
       manifestDiagnostics[u] = [.init(.error, "cannot read manifest: \(error)")]
       return
     }
@@ -71,8 +79,11 @@ extension Workspace {
   /// Returns `true` iff the directory at `u` is scanned for manifests and sources.
   private static func isScanned(_ u: AbsoluteURL) -> Bool {
     guard let name = u.pathComponents.last else { return true }
-    return name != ".git" && name != "node_modules"
+    return !ignoredDirectories.contains(name)
   }
+
+  /// The names of the directories that are not scanned for manifests and sources.
+  static let ignoredDirectories: Set<String> = [".git", "node_modules"]
 
   /// Returns the primary project of the document at `u` and the index of its entry containing
   /// `u`, if `u` is a member of a project.
@@ -243,30 +254,33 @@ extension AbsoluteURL {
 /// The name of the module that a project declaring it uses as its standard library.
 private let standardLibraryName = "Hylo"
 
-/// The options a client passes in its `initialize` request.
-struct InitializationOptions {
+/// The project options a client passes in its `initialize` request or its settings.
+struct ProjectOptions {
 
-  /// The manifests outside every workspace folder.
-  let projectManifests: [AbsoluteURL]
+  /// The manifests outside every workspace folder, if set.
+  let projectManifests: [AbsoluteURL]?
 
-  /// Patterns ordering manifests that are equally near a document, the first preferred.
-  let preferredManifests: [String]
+  /// Patterns ordering manifests that are equally near a document, the first preferred, if set.
+  let preferredManifests: [String]?
 
-  /// Creates an instance from `options`, ignoring what it does not understand.
+  /// Creates an instance from `options`, an object whose members are the options or whose
+  /// `hylo` member is, ignoring what it does not understand.
   init(_ options: LSPAny?) {
-    guard case .hash(let o) = options else {
-      self.projectManifests = []
-      self.preferredManifests = []
+    guard case .hash(var o) = options else {
+      self.projectManifests = nil
+      self.preferredManifests = nil
       return
     }
-    self.projectManifests = Self.strings(o["projectManifests"])
+    // Settings of VS Code are in the section of the extension.
+    if case .hash(let section) = o["hylo"] { o = section }
+    self.projectManifests = Self.strings(o["projectManifests"])?
       .compactMap({ (u) in try? AbsoluteURL(fromUrlString: u) })
     self.preferredManifests = Self.strings(o["preferredManifests"])
   }
 
-  /// Returns the strings in `v` if it is an array.
-  private static func strings(_ v: LSPAny?) -> [String] {
-    guard case .array(let xs) = v else { return [] }
+  /// Returns the strings in `v` if it is an array, `nil` otherwise.
+  private static func strings(_ v: LSPAny?) -> [String]? {
+    guard case .array(let xs) = v else { return nil }
     return xs.compactMap { (x) in
       if case .string(let s) = x { s } else { nil }
     }
