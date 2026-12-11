@@ -66,6 +66,44 @@ final class HyloNotificationHandlerTests: XCTestCase {
       Set(methods), ["workspace/diagnostic/refresh", "workspace/semanticTokens/refresh"])
   }
 
+  func testWatchedFilesRegistrationIsReplacedOnlyIfItChanges() async throws {
+    let (h, sent) = await handler(capabilities: capabilities(watching: true))
+    await h.initialized(InitializedParams())
+    await h.initialized(InitializedParams())
+    await h.workspaceDidChangeConfiguration(
+      DidChangeConfigurationParams(
+        settings: .hash([
+          "projectManifests": .array([.string("file:///build/hylo-project.json")])
+        ])))
+    var requests: [[String: JSONValue]] = []
+    for i in 0 ..< 5 { requests.append(try await sent.request(i)) }
+    XCTAssertEqual(
+      requests.map({ (r) in r["method"] }),
+      [
+        "client/registerCapability", "client/unregisterCapability", "client/registerCapability",
+        "workspace/diagnostic/refresh", "workspace/semanticTokens/refresh",
+      ])
+    let id: JSONValue = "hylo-watched-files"
+    XCTAssertEqual(
+      requests[1]["params"],
+      .hash(["unregisterations": [.hash(["id": id, "method": "workspace/didChangeWatchedFiles"])]]))
+    guard case .hash(let p) = requests[2]["params"], case .array(let rs) = p["registrations"],
+      case .hash(let r) = rs.first
+    else { return XCTFail("Expected a registration") }
+    XCTAssertEqual(r["id"], id)
+    let count = await sent.messages.count
+    XCTAssertEqual(count, 5)
+  }
+
+  func testWorkspaceFolderChangeIsAppliedAndRefreshes() async throws {
+    let (h, sent) = await handler(capabilities: capabilities(watching: false))
+    await h.workspaceDidChangeWorkspaceFolders(
+      DidChangeWorkspaceFoldersParams(
+        event: .init(added: [.init(uri: "file:///x", name: "x")], removed: [])))
+    let methods = [try await sent.request(0)["method"], try await sent.request(1)["method"]]
+    XCTAssertEqual(methods, ["workspace/diagnostic/refresh", "workspace/semanticTokens/refresh"])
+  }
+
   /// Returns the capabilities of a client pulling diagnostics and refreshing them and semantic
   /// tokens, which accepts registrations of watched files iff `watching` is `true`.
   private func capabilities(watching: Bool) -> ClientCapabilities {

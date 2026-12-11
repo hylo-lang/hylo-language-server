@@ -204,4 +204,19 @@ final class WorkspaceWatchingTests: XCTestCase {
     XCTAssertFalse(try edit(applicationURL, application + "\n"))
   }
 
+  func testWorkspaceFolderChangesFindProjectsAgain() throws {
+    var w = try workspace()
+    let other = AbsoluteURL(fromPath: "/x/hylo-project.json")
+    var fs = w.fileSystem as! InMemoryFileSystem
+    fs.files[other] = (
+      #"{ "schemaVersion": 1, "modules": [{ "name": "X", "sourceRoot": "." }] }"#, nil
+    )
+    w.fileSystem = fs
+
+    w.changeWorkspaceFolders(added: [.init(fromPath: "/x")], removed: [.init(fromPath: "/w")])
+    XCTAssertEqual(w.manifestDiagnostics.keys.map(\.nativePath), ["/x/hylo-project.json"])
+    XCTAssertNil(w.affiliation(of: applicationURL))
+    XCTAssertEqual(w.affiliation(of: .init(fromPath: "/x/x.hylo"))?.project.manifestURL, other)
+  }
+
 }

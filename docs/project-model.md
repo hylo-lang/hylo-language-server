@@ -62,15 +62,17 @@ every folder, such as those of out-of-tree build directories, are listed by URI 
 the `projectManifests` initialization option. The `preferredManifests` option is
 described below. Both options can be replaced later by
 `workspace/didChangeConfiguration`, at the top level of its settings or in their
-`hylo` section.
+`hylo` section. Folders added or removed by `workspace/didChangeWorkspaceFolders` are
+scanned again.
 
 Projects then follow `workspace/didChangeWatchedFiles`. The native server registers
 watchers for `**/*.hylo`, `**/hylo-project.json`, and each out-of-tree manifest, if
-the client supports dynamic registration. A created or
-changed manifest adds or replaces its project; a deleted one removes it. A manifest
-that stops decoding keeps its last project, so that its documents are not analyzed
-alone while it is being edited. An open manifest is validated from its buffer, but
-its project changes only when its file does.
+the client supports dynamic registration, and replaces that registration when the
+out-of-tree manifests or the folders change. A created or changed manifest adds or
+replaces its project; a deleted one removes it. A manifest that stops decoding keeps
+its last project, so that its documents are not analyzed alone while it is being
+edited. An open manifest is validated from its buffer, but its project changes only
+when its file does.
 
 A client that does not watch files sees manifests and closed sources as they were at
 initialization, plus its open documents. The WebAssembly server has no file system:
@@ -110,9 +112,11 @@ reporting it. The result identifier hashes the inputs, so an unchanged pull is
 answered without typing.
 
 A workspace pull reports every manifest and the sources of the projects that are
-primary for an open document. After watched-file and configuration changes the
-server asks the client to pull diagnostics and semantic tokens again
-(`workspace/diagnostic/refresh`, `workspace/semanticTokens/refresh`); after an edit
+primary for an open document, and no diagnostics for a closed file it reported
+before but no longer covers, so that the client clears them. After watched-file,
+folder and configuration changes the server asks the client to pull diagnostics and
+semantic tokens again (`workspace/diagnostic/refresh`,
+`workspace/semanticTokens/refresh`); after opening, editing, or closing a document
 that other open documents depend on, semantic tokens only.
 
 ## References and rename

@@ -43,7 +43,7 @@ struct HyloNotificationHandler: NotificationHandler {
 
   func textDocumentDidOpen(_ params: DidOpenTextDocumentParams) async {
     do {
-      try await documents.update { (w) in try w.open(params) }
+      if try await documents.open(params) { await refresh(diagnostics: false) }
     } catch {
       logger.error("Failed to register document: \(params.textDocument.uri): \(error)")
     }
@@ -62,7 +62,7 @@ struct HyloNotificationHandler: NotificationHandler {
 
   func textDocumentDidClose(_ params: DidCloseTextDocumentParams) async {
     do {
-      try await documents.update { (w) in try w.close(params) }
+      if try await documents.close(params) { await refresh(diagnostics: false) }
     } catch {
       logger.error("textDocumentDidClose resulted in a failure: \(error)")
       // todo send failure to client
@@ -86,11 +86,7 @@ struct HyloNotificationHandler: NotificationHandler {
   }
 
   func workspaceDidChangeWatchedFiles(_ params: DidChangeWatchedFilesParams) async {
-    await documents.update { (w) in
-      for c in params.changes {
-        if let u = try? AbsoluteURL(fromUrlString: c.uri) { w.invalidate(u, c.type) }
-      }
-    }
+    await documents.invalidate(params.changes)
     await refresh(diagnostics: true)
   }
 
@@ -99,6 +95,15 @@ struct HyloNotificationHandler: NotificationHandler {
   }
 
   func workspaceDidChangeWorkspaceFolders(_ params: DidChangeWorkspaceFoldersParams) async {
+    let urls = { (fs: [WorkspaceFolder]) in
+      fs.compactMap({ (f) in try? AbsoluteURL(fromUrlString: f.uri) })
+    }
+    await documents.update { (w) in
+      w.changeWorkspaceFolders(added: urls(params.event.added), removed: urls(params.event.removed))
+    }
+    // The manifests outside the workspace folders may have changed.
+    await registerWatchedFiles()
+    await refresh(diagnostics: true)
   }
 
   func workspaceDidChangeConfiguration(_ params: DidChangeConfigurationParams) async {
@@ -120,24 +125,30 @@ struct HyloNotificationHandler: NotificationHandler {
 
   }
 
-  /// Asks the client to watch the Hylo sources and manifests of the workspace, if it supports it.
-  ///
-  /// Registrations are never removed: a registration made after a configuration change
-  /// supplements those made before.
+  /// Asks the client to watch the Hylo sources and manifests of the workspace, if it supports it,
+  /// replacing the registration made before unless it watches the same files.
   private func registerWatchedFiles() async {
     let (isSupported, options) = await documents.query { (w) in
       (w.isWatchedFilesRegistrationSupported, w.watchedFilesRegistrationOptions)
     }
     guard isSupported else { return }
-    let r = Registration(
-      id: UUID().uuidString, method: "workspace/didChangeWatchedFiles", registerOptions: options)
-    Task { [connection, logger] in
-      do {
-        let _: JSONValue? = try await connection.sendRequest(
-          .clientRegisterCapability(RegistrationParams(registrations: [r]), { (_) in }))
-      } catch {
-        logger.error("Cannot register watched files: \(error)")
+    let previous = await documents.replaceWatchedFilesOptions(with: options)
+    if previous == options { return }
+    let r: [String: LSPAny] = [
+      "id": .string("hylo-watched-files"), "method": .string("workspace/didChangeWatchedFiles"),
+    ]
+    do {
+      if previous != nil {
+        // The protocol misspells the name of the member listing the unregistrations.
+        try await channel.sendRequest(
+          "client/unregisterCapability", parameters: .hash(["unregisterations": [.hash(r)]]))
       }
+      var registration = r
+      registration["registerOptions"] = options
+      try await channel.sendRequest(
+        "client/registerCapability", parameters: .hash(["registrations": [.hash(registration)]]))
+    } catch {
+      logger.error("Cannot register watched files: \(error)")
     }
   }
 

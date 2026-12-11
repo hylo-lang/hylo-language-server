@@ -10,7 +10,7 @@ extension DataChannel {
 
   /// Returns a channel passing on the framed messages of `self`, except the requests for
   /// `method`, which `answer` answers with the encoded response to the identity and encoding of
-  /// each, and the responses to the requests sent by `sendRequest(_:)`.
+  /// each, and the responses to the requests sent by `sendRequest(_:parameters:)`.
   func bypassing(
     _ method: String, answeredBy answer: @escaping @Sendable (JSONId, Data) async -> Data
   ) -> DataChannel {
@@ -20,9 +20,10 @@ extension DataChannel {
       for await m in c.dataSequence {
         let h = try? JSONDecoder().decode(BypassHeader.self, from: m)
         if let h, h.method == method, let id = h.id {
-          Task { try await c.writeHandler(await answer(id, m)) }
+          // A write fails only once the client is gone, leaving no one to answer.
+          Task { _ = try? await c.writeHandler(await answer(id, m)) }
         } else if let h, h.method == nil, case .stringId(let s) = h.id, s.hasPrefix(requestPrefix) {
-          continue  // The response to a request sent by `sendRequest(_:)`.
+          continue  // The response to a request sent by `sendRequest(_:parameters:)`.
         } else {
           continuation.yield(framed(m))
         }
@@ -32,19 +33,19 @@ extension DataChannel {
     return DataChannel(writeHandler: writeHandler, dataSequence: messages)
   }
 
-  /// Sends a request for `method`, without parameters, whose response `bypassing(_:answeredBy:)`
-  /// drops.
+  /// Sends a request for `method` with `parameters`, if any, whose response
+  /// `bypassing(_:answeredBy:)` drops.
   ///
   /// - Requires: The messages of `self` are framed.
-  func sendRequest(_ method: String) async throws {
+  func sendRequest(_ method: String, parameters: JSONValue? = nil) async throws {
     let id = JSONId.stringId(requestPrefix + UUID().uuidString)
-    let r = JSONRPCRequest<JSONValue>(id: id, method: method)
+    let r = JSONRPCRequest(id: id, method: method, params: parameters)
     try await writeHandler(framed(try JSONEncoder().encode(r)))
   }
 
 }
 
-/// The prefix of the identities of the requests sent by `DataChannel.sendRequest(_:)`.
+/// The prefix of the identities of the requests sent by `DataChannel.sendRequest(_:parameters:)`.
 private let requestPrefix = "hylo/"
 
 /// Returns `m` with the header of a framed message.

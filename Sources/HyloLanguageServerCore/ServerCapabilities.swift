@@ -36,6 +36,8 @@ private let serverCapabilities: ServerCapabilities = {
   c.referencesProvider = .optionA(true)
   c.documentHighlightProvider = .optionA(true)
   c.renameProvider = .optionB(RenameOptions(prepareProvider: true))
+  c.workspace = .init(
+    workspaceFolders: .init(supported: true, changeNotifications: .optionB(true)))
 
   return c
 }()

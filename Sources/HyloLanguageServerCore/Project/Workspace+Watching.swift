@@ -34,6 +34,16 @@ extension Workspace {
     }
   }
 
+  /// Adds the workspace folders `added` and removes the workspace folders `removed`, finding the
+  /// projects again if the folders changed.
+  ///
+  /// - Complexity: One scan of each folder and source root if the folders changed.
+  public mutating func changeWorkspaceFolders(added: [AbsoluteURL], removed: [AbsoluteURL]) {
+    var fs = folders.filter({ (f) in !removed.contains(f) })
+    for f in added where !fs.contains(f) { fs.append(f) }
+    if fs != folders { configure(folders: fs, manifests: configuredManifests) }
+  }
+
   /// Applies the settings described by `parameters`, keeping the options they do not set.
   public mutating func changeConfiguration(_ parameters: DidChangeConfigurationParams) {
     let o = ProjectOptions(parameters.settings)

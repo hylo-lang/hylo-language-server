@@ -35,6 +35,52 @@ final class DocumentProviderTests: XCTestCase {
     } catch LSPError.invalidParameter(_) {}
   }
 
+  func testDocumentOpenedFromDiskIsReadAgainAfterItsFileChanged() async throws {
+    let f = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).hylo")
+    try "fun f() {}".write(to: f, atomically: true, encoding: .utf8)
+    addTeardownBlock { try FileManager.default.removeItem(at: f) }
+    let documents = DocumentProvider(Workspace(standardLibrary: [], logger: quiet))
+    let before = try await symbols(of: f, in: documents)
+    XCTAssertEqual(before, ["f"])
+
+    try "fun g() {}".write(to: f, atomically: true, encoding: .utf8)
+    await documents.invalidate([FileEvent(uri: f.absoluteString, type: .changed)])
+    let after = try await symbols(of: f, in: documents)
+    XCTAssertEqual(after, ["g"])
+  }
+
+  func testDocumentOpenedByTheClientIsKeptAfterItsFileChanged() async throws {
+    let f = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).hylo")
+    try "fun f() {}".write(to: f, atomically: true, encoding: .utf8)
+    addTeardownBlock { try FileManager.default.removeItem(at: f) }
+    let documents = DocumentProvider(Workspace(standardLibrary: [], logger: quiet))
+    let before = try await symbols(of: f, in: documents)
+    XCTAssertEqual(before, ["f"])
+    _ = try await documents.open(
+      DidOpenTextDocumentParams(
+        textDocument: .init(
+          uri: f.absoluteString, languageId: "hylo", version: 1, text: "fun h() {}")))
+
+    try "fun g() {}".write(to: f, atomically: true, encoding: .utf8)
+    await documents.invalidate([FileEvent(uri: f.absoluteString, type: .changed)])
+    let after = try await symbols(of: f, in: documents)
+    XCTAssertEqual(after, ["h"])
+  }
+
+  /// Returns the names of the symbols of the document at `f` in `documents`, which reads it from
+  /// disk if it is not open.
+  private func symbols(of f: URL, in documents: DocumentProvider) async throws -> [String] {
+    let p = DocumentSymbolParams(textDocument: TextDocumentIdentifier(uri: f.absoluteString))
+    let symbols = try await documents.query(openingIfNeeded: f.absoluteString) { (w) in
+      try w.documentSymbols(p)
+    }
+    guard case .optionA(let s) = symbols else {
+      XCTFail("Expected document symbols")
+      return []
+    }
+    return s.map(\.name)
+  }
+
   /// A logger discarding every message.
   private let quiet = Logger(label: "quiet", factory: SwiftLogNoOpLogHandler.init)
 

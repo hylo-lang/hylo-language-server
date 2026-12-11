@@ -185,15 +185,16 @@ public struct MessageServer: ~Copyable {
       switch method {
       case "textDocument/didOpen":
         let p: DidOpenTextDocumentParams = try parameters(of: message)
-        try workspace.open(p)
+        let dependentsChanged = try workspace.open(p)
         try store(p.textDocument.uri)
+        if dependentsChanged { refresh(diagnostics: false) }
       case "textDocument/didChange":
         let p: DidChangeTextDocumentParams = try parameters(of: message)
         let dependentsChanged = try workspace.change(p)
         try store(p.textDocument.uri)
         if dependentsChanged { refresh(diagnostics: false) }
       case "textDocument/didClose":
-        try workspace.close(parameters(of: message))
+        if try workspace.close(parameters(of: message)) { refresh(diagnostics: false) }
       case "workspace/didChangeWatchedFiles":
         let p: DidChangeWatchedFilesParams = try parameters(of: message)
         for c in p.changes {
@@ -204,6 +205,12 @@ public struct MessageServer: ~Copyable {
           }
           workspace.invalidate(u, c.type)
         }
+        refresh(diagnostics: true)
+      case "workspace/didChangeWorkspaceFolders":
+        let p: DidChangeWorkspaceFoldersParams = try parameters(of: message)
+        try workspace.changeWorkspaceFolders(
+          added: p.event.added.map({ (f) in try AbsoluteURL(fromUrlString: f.uri) }),
+          removed: p.event.removed.map({ (f) in try AbsoluteURL(fromUrlString: f.uri) }))
         refresh(diagnostics: true)
       case "workspace/didChangeConfiguration":
         workspace.changeConfiguration(try parameters(of: message))

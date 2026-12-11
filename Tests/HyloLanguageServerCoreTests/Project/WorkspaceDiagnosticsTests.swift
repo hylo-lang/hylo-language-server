@@ -210,6 +210,27 @@ final class WorkspaceDiagnosticsTests: XCTestCase {
     XCTAssert(json.contains(#""version":null"#), json)
   }
 
+  func testWorkspacePullClearsReportsThatVanished() throws {
+    var w = try projectWorkspace(files())
+    try w.open(didOpen(applicationURL, application))
+    let first = w.diagnostics(WorkspaceDiagnosticParams())
+    XCTAssertEqual(
+      first.items.map(\.uri), [manifestURL, applicationURL, libraryURL].map(\.description))
+
+    var fs = w.fileSystem as! InMemoryFileSystem
+    fs.files[manifestURL] = nil
+    w.fileSystem = fs
+    w.invalidate(manifestURL, .deleted)
+    let previous = first.items.map({ (i) in PreviousResultId(uri: i.uri, value: i.resultId!) })
+    let second = w.diagnostics(WorkspaceDiagnosticParams(previousResultIds: previous))
+    XCTAssertEqual(second.items.map(\.uri), [manifestURL, libraryURL].map(\.description))
+    for i in second.items {
+      XCTAssertEqual(i.kind, .full)
+      XCTAssertEqual(i.items, [])
+      XCTAssertNil(i.resultId)
+    }
+  }
+
   func testClosedFilesAreReadAgainOnlyAfterTheirChangeIsReported() throws {
     var w = try projectWorkspace(files())
     try w.open(didOpen(applicationURL, application))

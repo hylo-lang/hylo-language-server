@@ -8,6 +8,12 @@ actor DocumentProvider {
   /// The workspace.
   private var workspace: Workspace
 
+  /// The documents opened from disk because the client asked about them without opening them.
+  private var implicitlyOpened: Set<AbsoluteURL> = []
+
+  /// The options of the registration of watched files sent to the client last, if any.
+  private var watchedFilesOptions: LSPAny?
+
   /// Creates an instance sharing `workspace`.
   init(_ workspace: Workspace) {
     self.workspace = workspace
@@ -21,6 +27,41 @@ actor DocumentProvider {
   /// Returns the result of `query` on the workspace.
   func query<T: Sendable>(_ query: (Workspace) throws -> T) rethrows -> T {
     try query(workspace)
+  }
+
+  /// Opens the document described by `parameters`, which the client opened, returning `true` iff
+  /// open documents depending on it were analyzed again.
+  func open(_ parameters: DidOpenTextDocumentParams) throws -> Bool {
+    let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
+    implicitlyOpened.remove(u)
+    return try workspace.open(parameters)
+  }
+
+  /// Closes the document described by `parameters`, which the client closed, returning `true` iff
+  /// open documents depending on it were analyzed again.
+  func close(_ parameters: DidCloseTextDocumentParams) throws -> Bool {
+    let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
+    implicitlyOpened.remove(u)
+    return try workspace.close(parameters)
+  }
+
+  /// Updates the workspace after the files were changed as described by `changes`, closing the
+  /// documents opened from disk whose files changed, so that they are read again when needed.
+  func invalidate(_ changes: [FileEvent]) {
+    for c in changes {
+      guard let u = try? AbsoluteURL(fromUrlString: c.uri) else { continue }
+      workspace.invalidate(u, c.type)
+      if implicitlyOpened.remove(u) != nil {
+        _ = try? workspace.close(DidCloseTextDocumentParams(textDocument: .init(uri: c.uri)))
+      }
+    }
+  }
+
+  /// Records `options` as those of the registration of watched files sent to the client and
+  /// returns those recorded before, if any.
+  func replaceWatchedFilesOptions(with options: LSPAny) -> LSPAny? {
+    defer { watchedFilesOptions = options }
+    return watchedFilesOptions
   }
 
   /// Returns the result of `query` on the workspace, after reading the document at `uri` from disk
@@ -49,6 +90,7 @@ actor DocumentProvider {
     let u = try AbsoluteURL(fromUrlString: uri)
     if !workspace.isOpen(u) && !u.isManifest {
       workspace.open(Document(uri: u, version: 0, text: try contents(of: u)))
+      implicitlyOpened.insert(u)
     }
   }
 

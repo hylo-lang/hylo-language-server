@@ -26,6 +26,10 @@ extension Workspace {
   /// that are primary for an open document, each reported as unchanged if its result identifier
   /// is the one `params` lists for its URI.
   ///
+  /// A closed file that `params` lists but that is no longer reported, such as a deleted file or
+  /// a source of a project no longer primary for an open document, reports no diagnostics, so
+  /// that the client clears those it showed.
+  ///
   /// - Complexity: Types every module of those projects whose inputs changed.
   public mutating func diagnostics(
     _ params: WorkspaceDiagnosticParams
@@ -56,6 +60,14 @@ extension Workspace {
       }
       let r = diagnostics(of: d, previousResultId: previous[u.description])
       items.append(.init(uri: u.description, version: d.version, r))
+    }
+
+    // An open document reports its diagnostics when the client pulls them for it.
+    let reported = Set(items.compactMap({ (i) in try? AbsoluteURL(fromUrlString: i.uri) }))
+    for u in previous.keys.sorted() {
+      guard let v = try? AbsoluteURL(fromUrlString: u), !reported.contains(v), !isOpen(v)
+      else { continue }
+      items.append(.init(kind: .full, resultId: nil, items: [], uri: u, version: nil))
     }
     return .init(items: items)
   }

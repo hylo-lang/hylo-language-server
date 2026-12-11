@@ -118,8 +118,11 @@ public struct Workspace: Sendable {
     documents[uri] != nil || openManifests[uri] != nil
   }
 
-  /// Opens the document described by `parameters`, replacing the one at its URI, if any.
-  public mutating func open(_ parameters: DidOpenTextDocumentParams) throws {
+  /// Opens the document described by `parameters`, replacing the one at its URI, if any, and
+  /// analyzes again the open documents of the modules depending on its module, returning `true`
+  /// iff there are such documents.
+  @discardableResult
+  public mutating func open(_ parameters: DidOpenTextDocumentParams) throws -> Bool {
     try open(Document(textDocument: parameters.textDocument))
   }
 
@@ -213,16 +216,18 @@ public struct Workspace: Sendable {
   }
 
   /// Closes the document described by `parameters` and analyzes again the open documents of the
-  /// modules depending on its module, which then read its file instead.
-  public mutating func close(_ parameters: DidCloseTextDocumentParams) throws {
+  /// modules depending on its module, which then read its file instead, returning `true` iff
+  /// there are such documents.
+  @discardableResult
+  public mutating func close(_ parameters: DidCloseTextDocumentParams) throws -> Bool {
     let u = try AbsoluteURL(fromUrlString: parameters.textDocument.uri)
-    if openManifests.removeValue(forKey: u) != nil { return }
+    if openManifests.removeValue(forKey: u) != nil { return false }
     if documents.removeValue(forKey: u) == nil {
       throw LSPError.invalidParameter(message: "Document is not open: \(u)")
     }
     // The client may have written the file in the meantime.
     diskTexts[u] = nil
-    analyzeDependents(of: u)
+    return analyzeDependents(of: u)
   }
 
   /// Returns the open document at `uri` and its program.

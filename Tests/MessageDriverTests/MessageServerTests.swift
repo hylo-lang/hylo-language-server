@@ -277,6 +277,28 @@ final class MessageServerTests: XCTestCase {
     XCTAssertEqual(try edit(app), [])
   }
 
+  func testOpeningOrClosingDependencyRefreshesSemanticTokens() throws {
+    let (manifest, lib, app) = (
+      "file:///w/hylo-project.json", "file:///w/lib/lib.hylo", "file:///w/app/main.hylo"
+    )
+    var s = try projectServer()
+    for (u, t) in [(manifest, projectManifest), (app, "import Lib\n\nfun f() -> Int { 1 }\n")] {
+      _ = try s.handle(notification("textDocument/didOpen", didOpen(text: t, at: u)))
+    }
+    _ = try s.handle(
+      notification(
+        "workspace/didChangeWatchedFiles",
+        DidChangeWatchedFilesParams(changes: [FileEvent(uri: manifest, type: .created)])))
+    func methods<P: Encodable>(_ method: String, _ params: P) throws -> [JSONValue?] {
+      try messages(s.handle(notification(method, params))).map { (m) in m["method"] }
+    }
+    let refresh: [JSONValue?] = ["workspace/semanticTokens/refresh"]
+    XCTAssertEqual(try methods("textDocument/didOpen", didOpen(text: "", at: lib)), refresh)
+    let close = { (u: String) in DidCloseTextDocumentParams(textDocument: .init(uri: u)) }
+    XCTAssertEqual(try methods("textDocument/didClose", close(lib)), refresh)
+    XCTAssertEqual(try methods("textDocument/didClose", close(app)), [])
+  }
+
   func testConfigurationChangeIsAppliedAndRefreshes() throws {
     var s = try projectServer()
     let p = DidChangeConfigurationParams(
