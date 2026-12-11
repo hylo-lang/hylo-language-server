@@ -6,6 +6,8 @@ import LanguageServerProtocol
 extension Workspace {
 
   /// Returns the range of the renamable symbol at the position identified in `params`, if any.
+  ///
+  /// A declaration of the host standard library cannot be renamed.
   public func prepareRename(_ params: PrepareRenameParams) throws -> PrepareRenameResponse {
     let c = try cursor(at: params.position, in: params.textDocument.uri)
     guard let node = c.tree else { return nil }
@@ -13,7 +15,9 @@ extension Workspace {
 
     if let name = p.cast(node, to: NameExpression.self) {
       // If no target declaration, cannot be renamed.
-      guard let referred = p.declaration(maybeReferredToBy: name)?.target else { return nil }
+      guard let referred = p.declaration(maybeReferredToBy: name)?.target,
+        !isDeclaredInHostStandardLibrary(referred, in: p)
+      else { return nil }
 
       // Cannot rename initializers.
       if let f = p.cast(referred, to: FunctionDeclaration.self) {
@@ -28,6 +32,7 @@ extension Workspace {
     }
 
     if let declaration = p.castToDeclaration(node),
+      !isDeclaredInHostStandardLibrary(declaration, in: p),
       let identifier = p.identifier(of: declaration)
     {
       return .optionA(LSPRange(identifier.site))
@@ -36,49 +41,42 @@ extension Workspace {
     return nil  // Cannot rename symbol at cursor.
   }
 
-  /// Returns the edits renaming the symbol at the position identified in `params`.
-  public func rename(_ params: RenameParams) throws -> RenameResponse {
+  /// Returns the edits renaming the declaration named at the position identified in `params`, in
+  /// the programs of the modules depending on the module of the document, in every project, or
+  /// `nil` if it cannot be renamed.
+  ///
+  /// A declaration of the host standard library cannot be renamed.
+  ///
+  /// - Complexity: Types the modules of those programs that are not typed yet.
+  public mutating func rename(_ params: RenameParams) throws -> RenameResponse {
     // todo validate new name
+    let d = try document(at: params.textDocument.uri)
+    guard let t = d.program.declaration(namedAt: params.position, in: d.source),
+      !isDeclaredInHostStandardLibrary(t, in: d.program)
+    else { return nil }
 
-    let c = try cursor(at: params.position, in: params.textDocument.uri)
-    guard let node = c.tree else { return nil }
-    let p = c.program
-
-    if let name = p.cast(node, to: NameExpression.self) {
-      guard let renamee = p.declaration(maybeReferredToBy: name)?.target
-      else { return nil }  // No target to rename for related declaration.
-
-      return workspaceEditsForRenaming(declaration: renamee, to: params.newName, in: p)
+    let sites = dependentPrograms(of: d).flatMap { (p, s) -> [SourceSpan] in
+      guard let t = p.declaration(namedAt: params.position, in: s),
+        let identifier = p.identifier(of: t)
+      else { return [] }
+      return findReferences(of: t, in: p) + [identifier.site]
     }
-
-    if let declaration = p.castToDeclaration(node) {
-      return workspaceEditsForRenaming(declaration: declaration, to: params.newName, in: p)
-    }
-    return nil
+    return sites.isEmpty ? nil : workspaceEdits(renaming: sites, to: params.newName)
   }
 
-  func workspaceEditsForRenaming(
-    declaration: DeclarationIdentity, to newName: String, in program: Program
-  ) -> WorkspaceEdit? {
-    guard let identifier = program.identifier(of: declaration) else {
-      return nil
-    }
-
-    let spansToChange = findReferences(of: declaration, in: program) + [identifier.site]
-
-    return workspaceEdits(renaming: spansToChange, to: newName)
+  /// Returns `true` iff `d` is declared in a source of the host standard library of `p`.
+  func isDeclaredInHostStandardLibrary(_ d: DeclarationIdentity, in p: Program) -> Bool {
+    let n = p[d].site.source.name
+    return standardLibrarySources.contains(where: { (s) in s.name == n })
   }
 
 }
 
-func workspaceEdits(renaming: [SourceSpan], to: String) -> WorkspaceEdit {
+/// Returns the edit replacing the text at each of `sites` by `newName`, once per location.
+func workspaceEdits(renaming sites: [SourceSpan], to newName: String) -> WorkspaceEdit {
   var changes: [DocumentUri: [TextEdit]] = [:]
-  for span in renaming {
-    let uri = DocumentUri(span.source.name.absoluteUrl.url.absoluteString)
-    let edit = TextEdit(
-      range: LSPRange(span),
-      newText: to)
-    changes[uri, default: []].append(edit)
+  for l in sites.map(Location.init).uniqued() {
+    changes[l.uri, default: []].append(TextEdit(range: l.range, newText: newName))
   }
   return WorkspaceEdit(changes: changes, documentChanges: nil)
 }

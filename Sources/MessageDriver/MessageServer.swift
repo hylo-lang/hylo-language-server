@@ -117,9 +117,9 @@ public struct MessageServer: ~Copyable {
     case "textDocument/prepareRename":
       return response(id: id, to: message, computedBy: workspace.prepareRename)
     case "textDocument/references":
-      return response(id: id, to: message, computedBy: workspace.references)
+      return response(id: id, to: message) { (w, p: ReferenceParams) in try w.references(p) }
     case "textDocument/rename":
-      return response(id: id, to: message, computedBy: workspace.rename)
+      return response(id: id, to: message) { (w, p: RenameParams) in try w.rename(p) }
     case "textDocument/semanticTokens/full":
       return response(id: id, to: message, computedBy: workspace.semanticTokens)
     case "workspace/diagnostic":

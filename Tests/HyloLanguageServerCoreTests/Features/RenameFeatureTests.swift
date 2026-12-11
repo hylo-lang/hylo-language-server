@@ -59,6 +59,14 @@ final class RenameFeatureTests: XCTestCase {
       """)
   }
 
+  func testDeclarationsOfHostStandardLibraryAreNotRenamed() throws {
+    let source = try MarkedSource("fun f() -> 0️⃣Int { 1 }\n")
+    let uri = try context.openDocument(source)
+    XCTAssertNotNil(try context.definition(uri: uri, at: source.markers[0]))
+    XCTAssertNil(try context.prepareRename(uri: uri, at: source.markers[0]))
+    XCTAssertNil(try context.rename(uri: uri, at: source.markers[0], newName: "Integer"))
+  }
+
   private func applying(edits: [TextEdit], to text: String) throws -> String {
     let sorted = edits.sorted {
       if $0.range.start.line != $1.range.start.line {

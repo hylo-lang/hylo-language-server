@@ -57,6 +57,31 @@ final class WorkspaceProjectTests: XCTestCase {
     return Position(line: l, character: c + offset)
   }
 
+  /// Returns the ranges of the occurrences of `s` in `text`, in order.
+  private func ranges(of s: String, in text: String) -> [LSPRange] {
+    text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().flatMap {
+      (l, line) in
+      line.ranges(of: s).map { (r) in
+        let c = line.distance(from: line.startIndex, to: r.lowerBound)
+        return LSPRange(
+          start: Position(line: l, character: c), end: Position(line: l, character: c + s.count))
+      }
+    }
+  }
+
+  /// Returns the locations of the occurrences of `s` in `text`, which is at `u`, in order.
+  private func locations(of s: String, in text: String, at u: AbsoluteURL) -> [Location] {
+    ranges(of: s, in: text).map({ (r) in Location(uri: u.description, range: r) })
+  }
+
+  /// Returns the parameters of a request about the position of the first occurrence of `s` in
+  /// `text`, which is at `u`.
+  private func site(
+    of s: String, in text: String, at u: AbsoluteURL
+  ) -> (TextDocumentIdentifier, Position) {
+    (.init(uri: u.description), position(of: s, in: text, plus: 1))
+  }
+
   /// Returns the diagnostics of the document at `u` in `w`.
   private func diagnostics(
     of u: AbsoluteURL, in w: Workspace
@@ -229,6 +254,68 @@ final class WorkspaceProjectTests: XCTestCase {
           "projectManifests": .array([.string("file:///build/hylo-project.json")])
         ]), capabilities: noCapabilities, trace: nil, workspaceFolders: nil))
     XCTAssertEqual(w.affiliation(of: .init(fromPath: "/src/m.hylo"))?.entry, 0)
+  }
+
+  func testReferencesReachClosedDependentModules() throws {
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): manifest, libraryURL: library,
+      applicationURL: application,
+    ])
+    try w.open(open(libraryURL, library))
+    let (d, p) = site(of: "double", in: library, at: libraryURL)
+    let r = try w.references(
+      .init(textDocument: d, position: p, context: .init(includeDeclaration: false)))
+    XCTAssertEqual(r, locations(of: "double", in: application, at: applicationURL))
+  }
+
+  func testReferencesAndRenameOfSubmoduleReachItsParentOnce() throws {
+    let library = self.library + "public fun quadruple(x: Int) -> Int { double(double(x)) }\n"
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): manifest,
+      .init(fromPath: "/w/lib/hylo-project.json"):
+        #"{ "schemaVersion": 1, "modules": [{ "name": "Lib", "sourceRoot": "." }] }"#,
+      libraryURL: library, applicationURL: application,
+    ])
+    try w.open(open(libraryURL, library))
+    XCTAssertEqual(
+      w.affiliation(of: libraryURL)?.project.manifestURL.nativePath, "/w/lib/hylo-project.json")
+    let (d, p) = site(of: "double", in: library, at: libraryURL)
+
+    let r = try w.references(
+      .init(textDocument: d, position: p, context: .init(includeDeclaration: false)))
+    XCTAssertEqual(
+      r.map(Set.init),
+      Set(
+        locations(of: "double", in: library, at: libraryURL).dropFirst()
+          + locations(of: "double", in: application, at: applicationURL)))
+    XCTAssertEqual(r?.count, 3, "each reference is reported once")
+
+    let e = try w.rename(.init(textDocument: d, position: p, newName: "twice"))
+    let libraryEdits = e?.changes?[libraryURL.description]?.map(\.range)
+    XCTAssertEqual(libraryEdits.map(Set.init), Set(ranges(of: "double", in: library)))
+    XCTAssertEqual(libraryEdits?.count, 3, "each site is edited once")
+    XCTAssertEqual(
+      e?.changes?[applicationURL.description]?.map(\.range),
+      ranges(of: "double", in: application))
+  }
+
+  func testRenameReachesEveryRootDependingOnTheModule() throws {
+    let tool = AbsoluteURL(fromPath: "/w/tool/main.hylo")
+    var w = try workspace([
+      .init(fromPath: "/w/hylo-project.json"): """
+      { "schemaVersion": 1, "modules": [
+        { "name": "Lib", "sourceRoot": "lib" },
+        { "name": "App", "imports": ["Lib"], "sourceRoot": "app" },
+        { "name": "Tool", "imports": ["Lib"], "sourceRoot": "tool" }] }
+      """,
+      libraryURL: library, applicationURL: application, tool: application,
+    ])
+    try w.open(open(libraryURL, library))
+    let (d, p) = site(of: "double", in: library, at: libraryURL)
+    let e = try w.rename(.init(textDocument: d, position: p, newName: "twice"))
+    XCTAssertEqual(
+      e?.changes?.keys.sorted(),
+      [applicationURL, libraryURL, tool].map(\.description).sorted())
   }
 
 }

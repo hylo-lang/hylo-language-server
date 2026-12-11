@@ -100,23 +100,19 @@ extension Workspace {
     Project.distinctRoots(of: u, among: projects.values, preferring: preferredManifests)
   }
 
-  /// Returns the inputs of the modules of the program of entry `e` of `project`, each after the
-  /// modules it imports: the standard library of `project` and the entries it imports, if
-  /// `project` declares one, then `e` and the entries it imports, transitively.
+  /// Returns the inputs of the modules of the program of entry `e` of `project`, in the order of
+  /// `project.scope(of: e)`.
   ///
   /// The sources of the modules are the open documents, `d` taking the place of the one at its
   /// URI, and the files of `fileSystem` otherwise.
   ///
-  /// - Requires: `d` is a member of entry `e`, which is in `project.order`.
+  /// - Requires: `e` is in `project.order`.
   func inputs(of e: Int, in project: Project, scoping d: Document) -> [ModuleInputs] {
     let ms = project.manifest.modules
-    let libraries = project.order.filter({ (i) in ms[i].name == standardLibraryName })
-    let library = libraries.count == 1 ? libraries[0] : nil
+    let library = project.standardLibraryEntry
     // The standard library and its imports, which do not import it implicitly.
     let base = library.map(project.down) ?? []
-    let entries =
-      base.contains(e)
-      ? project.down(e) : base + project.down(e).filter({ (i) in !base.contains(i) })
+    let entries = project.scope(of: e)
 
     // The inputs of each entry in scope, by index.
     var inputs: [Int: ModuleInputs] = [:]
@@ -135,11 +131,34 @@ extension Workspace {
     return entries.map({ (i) in inputs[i]! })
   }
 
-  /// Returns the program of the modules whose inputs are `keys`, in which `d` is a source of the
-  /// last module, which is scoped but not typed, the other modules being typed.
+  /// Returns the typed programs in which the declarations of `d` may be referred to, each with the
+  /// source of `d` in it: for each project of which `d` is a member, the program of each root
+  /// depending on the module of `d`, or the program of `d` if there are none.
   ///
-  /// - Requires: `keys` is the result of `inputs(of:in:scoping:)` for `d`; the standard library
-  ///   has been analyzed.
+  /// A program shared by several projects, whose modules have equal inputs, is returned once.
+  ///
+  /// - Complexity: Types the modules of those programs that are not typed yet.
+  mutating func dependentPrograms(
+    of d: DocumentContext
+  ) -> [(program: Program, source: SourceFile.ID)] {
+    analyzeStandardLibraryIfNeeded()
+    var keys: [[ModuleInputs]] = []
+    let members = projects.values.sorted(by: { (a, b) in
+      AbsoluteURL.pathOrder(a.manifestURL, b.manifestURL)
+    })
+    for p in members {
+      guard let e = p.entry(containing: d.url), p.order.contains(e) else { continue }
+      keys += p.roots(dependingOn: e).map({ (r) in inputs(of: r, in: p, scoping: d.doc) })
+    }
+    if keys.isEmpty { return [(d.program, d.source)] }
+    return keys.uniqued().map({ (k) in typedProgram(scoping: d.doc, inputs: k) })
+  }
+
+  /// Returns the program of the modules whose inputs are `keys`, in which the last module is scoped
+  /// but not typed, the other modules being typed.
+  ///
+  /// - Requires: `keys` is the result of `inputs(of:in:scoping:)` for `d` and an entry whose
+  ///   program has a source at the URI of `d`; the standard library has been analyzed.
   func projectProgram(scoping d: Document, inputs keys: [ModuleInputs]) -> ProjectProgram {
     let dependencies = Array(keys.dropLast())
     let usesHostLibrary = keys.last!.standardLibrary == .host
@@ -152,7 +171,7 @@ extension Workspace {
       ? typedPrograms[Array(dependencies.prefix(start))]!
       : (usesHostLibrary ? standardLibrary! : Program(forTesting: true))
 
-    var source: SourceFile.ID? = nil
+    var module: Module.ID? = nil
     var prefix: Program? = typedPrograms[dependencies]
     for (k, inputs) in keys.enumerated().dropFirst(start) {
       let beforeScoping = p
@@ -162,16 +181,17 @@ extension Workspace {
       let ss = inputs.sources.map { (s) in
         SourceFile(name: s.url.localFileName, contents: s.text)
       }
-      let ids = scope(ss, into: m, of: &p)
+      _ = scope(ss, into: m, of: &p)
       if k == dependencies.count {
         if prefix == nil { prefix = beforeScoping }
-        source = ids[inputs.sources.firstIndex(where: { (s) in s.url == d.uri })!]
+        module = m
       } else {
         type(m, of: &p)
       }
     }
     return ProjectProgram(
-      program: p, source: source!, dependencies: dependencies, prefix: prefix!)
+      program: p, module: module!, source: p.sourceFile(named: d.uri.localFileName)!,
+      dependencies: dependencies, prefix: prefix!)
   }
 
   /// Returns the locations of the sources of entry `i` of `project`, `extra` included if it is a
@@ -231,6 +251,9 @@ struct ProjectProgram {
   /// The program, whose last module is scoped but not typed and whose other modules are typed.
   let program: Program
 
+  /// The last module of `program`.
+  let module: Module.ID
+
   /// The source of the document for which the program was built.
   let source: SourceFile.ID
 
@@ -253,6 +276,40 @@ extension AbsoluteURL {
 
 /// The name of the module that a project declaring it uses as its standard library.
 private let standardLibraryName = "Hylo"
+
+extension Project {
+
+  /// The index of the entry declaring the standard library of the project, if there is exactly one
+  /// such entry that can be analyzed.
+  var standardLibraryEntry: Int? {
+    let libraries = order.filter({ (i) in manifest.modules[i].name == standardLibraryName })
+    return libraries.count == 1 ? libraries[0] : nil
+  }
+
+  /// Returns the indices of the entries in the program of entry `e`, each after the entries it
+  /// imports: the standard library and the entries it imports, if the project declares one, then
+  /// `e` and the entries it imports, transitively.
+  ///
+  /// - Requires: `e` is in `order`.
+  func scope(of e: Int) -> [Int] {
+    let base = standardLibraryEntry.map(down) ?? []
+    return base.contains(e) ? down(e) : base + down(e).filter({ (i) in !base.contains(i) })
+  }
+
+  /// Returns the indices of the roots depending on entry `e`: the entries whose scope contains
+  /// `e` and that are in the scope of no other entry.
+  ///
+  /// - Requires: `e` is in `order`.
+  /// - Complexity: O(n³) where n is the number of entries.
+  func roots(dependingOn e: Int) -> [Int] {
+    let scopes = order.map({ (i) in (entry: i, scope: Set(scope(of: i))) })
+    let dependents = scopes.filter({ (s) in s.scope.contains(e) })
+    return dependents.filter({ (r) in
+      !dependents.contains(where: { (s) in s.entry != r.entry && s.scope.contains(r.entry) })
+    }).map(\.entry)
+  }
+
+}
 
 /// The project options a client passes in its `initialize` request or its settings.
 struct ProjectOptions {

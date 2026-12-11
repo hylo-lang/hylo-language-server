@@ -128,12 +128,13 @@ struct HyloRequestHandler: RequestHandler, Sendable {
   @available(*, deprecated, message: "EventDispatcher uses the explicitly provided error handler.")
   func internalError(_ error: Error) async {}
 
-  /// Returns the response computed by `query` to a request about the document at `uri`.
+  /// Returns the response computed by `answer`, which may update the workspace, to a request about
+  /// the document at `uri`.
   private func respond<T: Sendable>(
-    about uri: DocumentUri, _ query: @Sendable (Workspace) throws -> T
+    about uri: DocumentUri, _ answer: @Sendable (inout Workspace) throws -> T
   ) async -> Response<T> {
     do {
-      return .success(try await documents.query(openingIfNeeded: uri, query))
+      return .success(try await documents.update(openingIfNeeded: uri, answer))
     } catch {
       return .failure(AnyJSONRPCResponseError(reporting: error))
     }

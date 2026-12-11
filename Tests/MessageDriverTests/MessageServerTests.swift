@@ -379,8 +379,14 @@ final class MessageServerTests: XCTestCase {
       Request("textDocument/prepareRename", prepareRename) { (w) in
         try w.prepareRename(prepareRename)
       },
-      Request("textDocument/references", references) { (w) in try w.references(references) },
-      Request("textDocument/rename", rename) { (w) in try w.rename(rename) },
+      Request("textDocument/references", references) { (w) in
+        var w = w
+        return try w.references(references)
+      },
+      Request("textDocument/rename", rename) { (w) in
+        var w = w
+        return try w.rename(rename)
+      },
       Request("textDocument/semanticTokens/full", tokens) { (w) in try w.semanticTokens(tokens) },
       Request("workspace/executeCommand", givens) { (w) in try w.executeCommand(givens) },
       Request("workspace/executeCommand", unknown) { (w) in try w.executeCommand(unknown) },

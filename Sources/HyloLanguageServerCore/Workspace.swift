@@ -11,7 +11,7 @@ import Logging
 public struct Workspace: Sendable {
 
   /// The sources of the standard library.
-  private let standardLibrarySources: [SourceFile]
+  let standardLibrarySources: [SourceFile]
 
   /// The standard library, scoped and typed, if it has been analyzed yet.
   private(set) var standardLibrary: Program?
@@ -170,8 +170,8 @@ public struct Workspace: Sendable {
   /// Returns the typed program of the modules whose inputs are `keys` and the source of `d` in that
   /// program, reusing and remembering typed programs.
   ///
-  /// - Requires: `keys` is the result of `inputs(of:in:scoping:)` for `d`; the standard library
-  ///   has been analyzed.
+  /// - Requires: `keys` is the result of `inputs(of:in:scoping:)` for `d` and an entry whose
+  ///   program has a source at the URI of `d`; the standard library has been analyzed.
   mutating func typedProgram(
     scoping d: Document, inputs keys: [ModuleInputs]
   ) -> (program: Program, source: SourceFile.ID) {
@@ -182,7 +182,7 @@ public struct Workspace: Sendable {
     let b = projectProgram(scoping: d, inputs: keys)
     remember(b.dependencies, typedAs: b.prefix)
     var p = b.program
-    type(b.source.module, of: &p)
+    type(b.module, of: &p)
     remember(keys, typedAs: p)
     return (p, b.source)
   }
