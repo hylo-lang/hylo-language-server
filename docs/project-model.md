@@ -134,3 +134,5 @@ is reported once, so no two edits of a rename overlap.
 - One file under two spellings (a symbolic link, a different case) is two documents,
   of which only the one under the manifest's paths is a member.
 - Unreadable sources are left out of their module, with a log message only.
+
+See [upstream-dependencies.md](upstream-dependencies.md) for the upstream `hylo-new` and Swift dependency PRs this branch relies on.
