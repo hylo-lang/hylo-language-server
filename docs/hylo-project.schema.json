@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hylo-lang.org/schemas/hylo-project.schema.json",
+  "title": "Hylo project manifest",
+  "description": "The modules of one Hylo build, written by the build system as `hylo-project.json` for the Hylo language server. It holds only what the server reads; it is not a build description. See docs/project-model.md.",
+  "type": "object",
+  "required": ["schemaVersion", "modules"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "description": "The version of this format. Any field that changes how the server analyzes a project bumps it, so that an older server rejects a manifest it would mis-analyze.",
+      "const": 1
+    },
+    "target": {
+      "description": "The target triple of the build, absent meaning the compiler's default. Manifests for different targets never share analyzed modules.",
+      "type": "string"
+    },
+    "modules": {
+      "description": "The modules of the build, wherever their sources live. Imports resolve only among these modules.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/module" }
+    }
+  },
+  "$defs": {
+    "module": {
+      "description": "A Hylo module: sources analyzed together and the modules they import. A project with exactly one module named \"Hylo\" uses it as its standard library, which every other module imports implicitly; otherwise the standard library bundled with the server is used.",
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The name of the module, as written in `import` declarations. Several modules may share a name (two executables' `Main`), but an import of such a name is an error.",
+          "type": "string",
+          "minLength": 1
+        },
+        "originTarget": {
+          "description": "The build target declaring the module, used to identify it in messages. Unique within a manifest when present.",
+          "type": "string"
+        },
+        "imports": {
+          "description": "The names of the modules the module imports directly.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "sources": {
+          "description": "Source files of the module, relative to the manifest's directory unless absolute. They take precedence over every `sourceRoot`.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "sourceRoot": {
+          "description": "A directory, relative to the manifest's directory unless absolute, whose `.hylo` files at any depth are sources of the module, unless a deeper `sourceRoot` claims them. Combined by union with `sources`.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

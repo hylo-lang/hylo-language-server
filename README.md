@@ -20,6 +20,10 @@ The Hylo language server currently supports the following LSP features:
 - Rename
 - Semantic tokens (used for semantic syntax highlighting)
 
+### Projects
+Multi-module projects are described by `hylo-project.json` manifests, written by the build
+system; see [docs/project-model.md](docs/project-model.md).
+
 ### Custom commands
 Custom commands are available through the `executeCommand` LSP request.
 
