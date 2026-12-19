@@ -2,7 +2,7 @@
 
 This document tracks the upstream changes that the `core-driver-split`, `completion`, and `project-model` language server branches rely on, along with their blocking status.
 
-## 1. `hylo-new` (pinned via `tothambrus11/hylo-new` `lsp-integration`)
+## 1. `hylo-new` (pinned via `tothambrus11/hylo-new` `lsp-integration`, tag `lsp-integration-v8`; summary in `tothambrus11/hylo-new#23`)
 
 ### Blocking (required for correctness, WebAssembly, or sound completion)
 
@@ -12,8 +12,8 @@ This document tracks the upstream changes that the `core-driver-split`, `complet
 | `wasm-smoke-test-stack` | `hylo-lang/hylo-new#720` | **Merged upstream** | Links the front-end Wasm smoke test with an 8 MiB stack. |
 | `member-import-visibility` | `hylo-lang/hylo-new#721` | **Merged upstream** | Enables `MemberImportVisibility` in `Package.swift`. |
 | `reject-static-variable-on-instance` | `hylo-lang/hylo-new#719` | **Open upstream** | Rejects selecting static variables on instances. |
-| `enumerate-names-and-members` | `tothambrus11/hylo-new#44` | **Draft PR on fork** | Enumerates visible names and selectable members, omits parser-synthesized variables, and guards `cache.sourceToImports[f.offset]` / `cache.sourceToExtensions[f.offset]` on `f.module == module`. |
-| `infer-argument-expected-types` | `tothambrus11/hylo-new#45` | **Draft PR on fork** | Infers expected argument types across overloads and disables penalty pruning when `collectingSolutionsWithoutError` is active. |
+| `enumerate-names-and-members` | `tothambrus11/hylo-new#44` | **Draft PR on fork** | Enumerates visible names and selectable members, looks up members by name (`members(named:of:visibleFrom:)`), makes these queries public on `Typer` so one typer answers a whole completion request, omits parser-synthesized variables, and guards `cache.sourceToImports[f.offset]` / `cache.sourceToExtensions[f.offset]` on `f.module == module`. |
+| `infer-argument-expected-types` | `tothambrus11/hylo-new#45` | **Draft PR on fork** | Infers expected argument types across overloads; solutions are pruned on penalties as in type checking. |
 | `implicit-qualification-from-context` | `tothambrus11/hylo-new#43` | **Draft PR on fork** | Infers implicit qualifications (`.m`) from context. |
 | `known-implementation-query` | `tothambrus11/hylo-new#41` | **Draft PR on fork** | Queries witness tables without trapping on ill-formed conformances (`implementations(maybeDefinedBy:)`, public `WitnessTable.member(implementing:)`). |
 | `diagnose-unqualified-new` | `tothambrus11/hylo-new#42` | **Draft PR on fork** | Diagnoses bare `new` instead of trapping in `Typer`. |

@@ -14,15 +14,11 @@ extension Workspace {
   ///
   /// The applications of a type to its initializers (e.g., `Point(x:y:)`) are completed only if
   /// the part of the name already typed is not empty and its characters occur in that order in
-  /// the name of the type, regardless of case, because enumerating the initializers of every
-  /// visible type would cost a member lookup per type. Clients filter completions so, or more
-  /// strictly (e.g., by prefix), so they would hide the omitted applications, unless they filter
-  /// more loosely (e.g., tolerating typos). Hence the list is incomplete, so that clients request
-  /// it again as the name is typed, if a type is completed without its applications, even one that
-  /// has none (e.g., a type without initializers), since telling so would cost the member lookup
-  /// avoided. A complete list omits no application.
+  /// the name of the type, regardless of case, as clients filter completions. The list is marked
+  /// incomplete if a type is completed without its applications, so that clients request it again
+  /// as the name is typed.
   ///
-  /// - Complexity: One type check of the document.
+  /// - Complexity: One type check of the module containing the document.
   public func completion(_ params: CompletionParams) throws -> CompletionList {
     let d = try document(at: params.textDocument.uri)
     let f = d.program[sourceFile: d.source]
@@ -32,15 +28,44 @@ extension Workspace {
       return CompletionList(isIncomplete: false, items: [])
     }
 
-    var (p, g) = program(scoping: Document(uri: d.url, version: d.doc.version, text: s.text))
-    guard let n = p.nameExpression(at: s.sentinelOffsets, in: g) else {
+    let (scoped, g) = program(scoping: Document(uri: d.url, version: d.doc.version, text: s.text))
+    guard let n = scoped.nameExpression(at: s.sentinelOffsets, in: g) else {
       return CompletionList(isIncomplete: false, items: [])
     }
-    let (cs, isIncomplete) = p.completions(
-      of: n, in: p.parent(containing: n), typedPrefix: s.typedPrefix)
+
+    // The program is consumed by the typer and released after, so that it is never copied.
+    var t = Typer(typing: n.module, of: consume scoped, loggingInferenceWhere: nil)
+    let (candidates, isIncomplete) = t.completionCandidates(of: n, typedPrefix: s.typedPrefix)
+    var p = t.release()
+
+    let completions = candidates.flatMap({ (c) in c.completions(in: &p) })
     return CompletionList(
       isIncomplete: isIncomplete,
-      items: cs.items(withLabelDetails: isLabelDetailsSupported, withSnippets: isSnippetSupported))
+      items: completions.items(
+        in: p, withLabelDetails: isLabelDetailsSupported, withSnippets: isSnippetSupported))
+  }
+
+}
+
+/// A name completing a name expression, before it is presented.
+private struct CompletionCandidate {
+
+  /// The name.
+  let name: VisibleName
+
+  /// How `name` is qualified.
+  let qualification: Completion.Qualification
+
+  /// The initializers of the type denoted by `name` whose applications are completed.
+  let initializers: [VisibleName]
+
+  /// Returns the completion of `name` in `p` followed by the applications of `name` to
+  /// `initializers`.
+  ///
+  /// - Requires: `name` is completable as qualified by `qualification`.
+  func completions(in p: inout Program) -> [Completion] {
+    let c = Completion(name, qualifiedAs: qualification, in: &p)!
+    return [c] + initializers.compactMap({ (i) in Completion(applying: c, to: i, in: &p) })
   }
 
 }
@@ -53,57 +78,17 @@ extension Program {
     at offsets: Range<Int>, in f: SourceFile.ID
   ) -> NameExpression.ID? {
     firstSyntax(in: f, overlapping: offsets) { (n) in
-      guard let e = cast(n, to: NameExpression.self),
-        self[e].name.site.utf8Offsets == offsets
-      else { return nil }
-      return e
-    }
-  }
-
-  /// Type checks the module containing `e` and returns the completions of the name in `e` in
-  /// `scope`, together with whether any type's initializer applications were omitted.
-  ///
-  /// - Requires: The module containing `e` has been scoped but not type checked; its dependencies
-  ///   have been type checked.
-  fileprivate mutating func completions(
-    of e: NameExpression.ID, in scope: ScopeIdentity, typedPrefix: String
-  ) -> (completions: [Completion], isIncomplete: Bool) {
-    var items: [Completion] = []
-    var omitsApplications = false
-    for (n, q) in candidates(of: e, in: scope) {
-      guard let c = Completion(n, qualifiedAs: q, in: &self) else { continue }
-      items.append(c)
-      guard types[n.type] is Metatype else { continue }
-      if admitsApplications(of: n, for: typedPrefix) {
-        items += members(exceptImplementedRequirementsOf: n.type, visibleFrom: scope)
-          .compactMap({ (i) in Completion(applying: c, to: i, in: &self) })
+      if let e = cast(n, to: NameExpression.self), self[e].name.site.utf8Offsets == offsets {
+        e
       } else {
-        omitsApplications = true
+        nil
       }
     }
-    return (items, omitsApplications)
-  }
-
-  /// Type checks the module containing `e` and returns the visible names completing `e` in `scope`,
-  /// each paired with how it is qualified.
-  private mutating func candidates(
-    of e: NameExpression.ID, in scope: ScopeIdentity
-  ) -> [(VisibleName, Completion.Qualification)] {
-    if let (i, c) = implicitlyQualifiedArgument(e) {
-      return candidates(ofArgument: i, of: c, in: scope)
-    }
-
-    assignTypes(e.module, loggingInferenceWhere: nil)
-    guard let q = self[e].qualification else { return candidates(in: scope) }
-    guard let t = type(maybeAssignedTo: q), !t[.hasVariable] else { return [] }
-
-    let k: Completion.Qualification = types[types.head(t)] is Metatype ? .metatype : .instance
-    return candidates(ofMembersOf: t, qualifiedAs: k, in: scope)
   }
 
   /// Returns the position of `e` among the arguments of the call of which it is an implicitly
   /// qualified argument, and that call, if any.
-  private func implicitlyQualifiedArgument(
+  fileprivate func implicitlyQualifiedArgument(
     _ e: NameExpression.ID
   ) -> (position: Int, call: Call.ID)? {
     guard let q = self[e].qualification, tag(of: q) == ImplicitQualification.self else {
@@ -111,26 +96,105 @@ extension Program {
     }
     let v = ExpressionIdentity(e)
     return firstSyntax(in: e.file, overlapping: self[e].site.utf8Offsets) { (n) in
-      guard let c = cast(n, to: Call.self),
+      if let c = cast(n, to: Call.self),
         let i = self[c].arguments.firstIndex(where: { (a) in a.value == v })
-      else { return nil }
-      return (i, c)
+      {
+        (i, c)
+      } else {
+        nil
+      }
     }
   }
 
-  /// Type checks the module containing `c` and returns the members completing argument `i` of `c`
-  /// in `scope`, qualified implicitly by any of the types inferred for it.
+  /// Returns the declaration implementing the requirement to which `r` refers, if any.
   ///
-  /// - Requires: The module containing `c` has been scoped but not type checked; its dependencies
-  ///   have been type checked.
+  /// A requirement inherited through a conformance that defines no witness table of its trait,
+  /// such as one required by a trait or one that the front end rejects, has no implementation.
+  fileprivate func implementation(of r: DeclarationReference) -> DeclarationIdentity? {
+    guard case .inherited(let w, let d, _) = r, let t = traitRequiring(d) else { return nil }
+    let c = flatCast(
+      declaration(maybeReferredToBy: w.value)?.target, to: ConformanceDeclaration.self)
+    if let table = c.flatMap(implementations(maybeDefinedBy:)),
+      types[table.concept].declaration == t
+    {
+      return table.member(implementing: d)?.target
+    } else {
+      return nil
+    }
+  }
+
+}
+
+extension Typer {
+
+  /// Type checks `self.module`, which contains `e`, and returns the completable candidates
+  /// completing `e`, together with whether the applications of some type were omitted.
+  ///
+  /// The applications of a type are completed iff `typedPrefix` is not empty and its characters
+  /// occur in that order in the name of the type, regardless of case.
+  ///
+  /// - Requires: `self.module` has been scoped but not type checked; its dependencies have been
+  ///   type checked.
+  fileprivate mutating func completionCandidates(
+    of e: NameExpression.ID, typedPrefix: String
+  ) -> (candidates: [CompletionCandidate], isIncomplete: Bool) {
+    let scope = program.parent(containing: e)
+    let typed = typedPrefix.lowercased()
+    var result: [CompletionCandidate] = []
+    var isIncomplete = false
+    for (n, k) in candidates(of: e, in: scope) where program.isCompletable(n, qualifiedAs: k) {
+      let isType = denotesType(n)
+      let completesApplications =
+        isType && !typed.isEmpty && typed.isSubsequence(of: n.name.identifier.lowercased())
+      isIncomplete = isIncomplete || (isType && !completesApplications)
+      let initializers =
+        completesApplications
+        ? members(exceptImplementedRequirementsOf: n.type, named: "init", in: scope) : []
+      result.append(.init(name: n, qualification: k, initializers: initializers))
+    }
+    return (result, isIncomplete)
+  }
+
+  /// Type checks `self.module`, which contains `e`, and returns the visible names completing `e`
+  /// in `scope`, each paired with how it is qualified.
+  ///
+  /// `e` is completed as an implicitly qualified argument if it is one, as a member of its
+  /// qualification if it has one, and as an unqualified name otherwise.
+  private mutating func candidates(
+    of e: NameExpression.ID, in scope: ScopeIdentity
+  ) -> [(VisibleName, Completion.Qualification)] {
+    if let (i, c) = program.implicitlyQualifiedArgument(e) {
+      return candidates(ofArgument: i, of: c, in: scope)
+    }
+    apply()
+    if let q = program[e].qualification {
+      return candidates(qualifiedBy: q, in: scope)
+    } else {
+      return candidates(in: scope)
+    }
+  }
+
+  /// Type checks `self.module`, which contains `c`, and returns the members completing argument
+  /// `i` of `c` in `scope`, qualified implicitly by any of the types inferred for that argument.
   private mutating func candidates(
     ofArgument i: Int, of c: Call.ID, in scope: ScopeIdentity
   ) -> [(VisibleName, Completion.Qualification)] {
-    assignTypes(inferringTypesOfArgument: i, of: c).flatMap { (t) in
-      candidates(
-        ofMembersOf: types.demand(Metatype(inhabitant: t)).erased, qualifiedAs: .metatype,
-        in: scope)
+    apply(inferringTypesOfArgument: i, of: c).flatMap { (t) in
+      members(exceptImplementedRequirementsOf: demand(Metatype(inhabitant: t)).erased, in: scope)
+        .map({ (m) in (m, .metatype) })
     }
+  }
+
+  /// Returns the members completing a name qualified by `q` in `scope`.
+  ///
+  /// - Requires: `self.module`, which contains `q`, has been type checked.
+  private mutating func candidates(
+    qualifiedBy q: ExpressionIdentity, in scope: ScopeIdentity
+  ) -> [(VisibleName, Completion.Qualification)] {
+    guard let t = program.type(maybeAssignedTo: q), !t[.hasVariable] else { return [] }
+    let k: Completion.Qualification =
+      program.types[program.types.head(t)] is Metatype ? .metatype : .instance
+    return members(exceptImplementedRequirementsOf: t, in: scope).map({ (m) in (m, k) })
   }
 
   /// Returns the visible names completing an unqualified name in `scope`.
@@ -139,73 +203,55 @@ extension Program {
   /// selects members implicitly, and the other visible names are completed as they are. A type is
   /// a member of the instances of its enclosing type but denotes the same type without `self`, so
   /// it is completed as it is where it is visible.
+  ///
+  /// - Requires: `self.module`, which contains `scope`, has been type checked.
   private mutating func candidates(
     in scope: ScopeIdentity
   ) -> [(VisibleName, Completion.Qualification)] {
-    let ns = names(visibleFrom: scope)
-    let visible = Set(ns.compactMap(\.declaration.target))
-    let ms =
-      ns.first(where: { (n) in n.name.identifier == "self" }).map { (s) in
-        members(exceptImplementedRequirementsOf: s.type, visibleFrom: scope).filter { (m) in
-          !isType(m, declaredByOneOf: visible)
-        }
-      } ?? []
-    let selected = Set(ms.compactMap(\.declaration.target))
+    let visible = names(visibleFrom: scope)
+    guard let s = visible.first(where: { (n) in n.name.identifier == "self" }) else {
+      return visible.map({ (n) in (n, .none) })
+    }
 
-    return ms.map({ (m) in (m, .implicitSelf) })
-      + ns.compactMap { (n) in
-        (n.declaration.target.map(selected.contains) ?? false) ? nil : (n, .none)
-      }
+    let visibleDeclarations = Set(visible.compactMap(\.declaration.target))
+    let selected = members(exceptImplementedRequirementsOf: s.type, in: scope).filter { (m) in
+      !(denotesType(m) && m.refers(toOneOf: visibleDeclarations))
+    }
+    let selectedDeclarations = Set(selected.compactMap(\.declaration.target))
+    let unqualified = visible.filter({ (n) in !n.refers(toOneOf: selectedDeclarations) })
+    return selected.map({ (m) in (m, .implicitSelf) }) + unqualified.map({ (n) in (n, .none) })
   }
 
-  /// `true` iff `n` denotes a type and refers to one of `declarations`.
-  private func isType(_ n: VisibleName, declaredByOneOf declarations: Set<DeclarationIdentity>)
-    -> Bool
-  {
-    (types[n.type] is Metatype) && (n.declaration.target.map(declarations.contains) ?? false)
-  }
-
-  /// Returns the members of `q` in `scope`, each paired with `k`.
-  private mutating func candidates(
-    ofMembersOf q: AnyTypeIdentity, qualifiedAs k: Completion.Qualification,
-    in scope: ScopeIdentity
-  ) -> [(VisibleName, Completion.Qualification)] {
-    members(exceptImplementedRequirementsOf: q, visibleFrom: scope).map({ (n) in (n, k) })
-  }
-
-  /// Returns the members of `q` in `scope`, except the requirements whose implementations are
-  /// also members of `q`, which would be completed alike.
+  /// Returns the members of `q` in `scope`, named `identifier` if it is not `nil`, except the
+  /// requirements whose implementations are also members of `q`, which would be completed alike.
   private mutating func members(
-    exceptImplementedRequirementsOf q: AnyTypeIdentity, visibleFrom scope: ScopeIdentity
+    exceptImplementedRequirementsOf q: AnyTypeIdentity, named identifier: String? = nil,
+    in scope: ScopeIdentity
   ) -> [VisibleName] {
-    let ms = members(of: q, visibleFrom: scope)
+    let ms =
+      if let i = identifier {
+        members(named: i, of: q, visibleFrom: scope)
+      } else {
+        members(of: q, visibleFrom: scope)
+      }
     let ds = Set(ms.compactMap(\.declaration.target))
     return ms.filter { (m) in
-      implementation(of: m.declaration).map({ (d) in !ds.contains(d) }) ?? true
+      program.implementation(of: m.declaration).map({ (d) in !ds.contains(d) }) ?? true
     }
   }
 
-  /// Returns the declaration implementing the requirement to which `r` refers, if any.
-  ///
-  /// A requirement inherited through a conformance that defines no witness table of its trait,
-  /// such as one required by a trait or one that the front end rejects, has no implementation.
-  private func implementation(of r: DeclarationReference) -> DeclarationIdentity? {
-    guard case .inherited(let w, let d, _) = r, let t = traitRequiring(d) else { return nil }
-    let c = flatCast(
-      declaration(maybeReferredToBy: w.value)?.target, to: ConformanceDeclaration.self)
-    guard let table = c.flatMap(implementations(maybeDefinedBy:)),
-      types[table.concept].declaration == t
-    else { return nil }
-    return table.member(implementing: d)?.target
+  /// `true` iff `n` denotes a type.
+  private func denotesType(_ n: VisibleName) -> Bool {
+    program.types[n.type] is Metatype
   }
 
-  /// Returns `true` iff the applications of the type denoted by `n` to its initializers are
-  /// completed for `typedPrefix`, which is the case iff `typedPrefix` is not empty and a
-  /// subsequence of the identifier of `n`, regardless of case because clients filter completions
-  /// so.
-  private func admitsApplications(of n: VisibleName, for typedPrefix: String) -> Bool {
-    !typedPrefix.isEmpty
-      && typedPrefix.lowercased().isSubsequence(of: n.name.identifier.lowercased())
+}
+
+extension VisibleName {
+
+  /// `true` iff `self` refers to one of `declarations`.
+  fileprivate func refers(toOneOf declarations: Set<DeclarationIdentity>) -> Bool {
+    declaration.target.map(declarations.contains) ?? false
   }
 
 }

@@ -116,6 +116,19 @@ final class CompletionTests: XCTestCase {
     XCTAssertEqual(Set(detailed.compactMap(\.labelDetails?.description)), ["P", "Q"])
   }
 
+  func testOverloadsWithTypesRenderedAlike() throws {
+    let source = """
+      trait P { fun f<T>(x: T) }
+      trait Q { fun f<T>(x: T) }
+      struct A {}
+      given A is P { fun f<T>(x: T) {} }
+      given A is Q { fun f<T>(x: T) {} }
+      fun main(a: A) { let _ = a.0️⃣ }
+      """
+    let items = try completions(source)
+    XCTAssertEqual(Set(items.completing("f").map(\.label)), ["P.f(_:)", "Q.f(_:)"])
+  }
+
   func testSameNamedAssociatedTypes() throws {
     let items = try completions(
       """
