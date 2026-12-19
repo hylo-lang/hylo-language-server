@@ -559,10 +559,11 @@ final class CompletionTests: XCTestCase {
   func testSnippetEscaping() throws {
     let items = try completions(
       """
-      fun f(x: {Void, Void}) {}
+      struct A {}
+      fun f(x: {Void, A}) {}
       fun main() { let _ = 0️⃣ }
       """)
-    XCTAssertEqual(items.named("f")?.insertText, "f(${1:{Void, Void\\}})$0")
+    XCTAssertEqual(items.named("f")?.insertText, "f(${1:{Void, A\\}})$0")
   }
 
   func testDefaultArgumentInPlaceholder() throws {
