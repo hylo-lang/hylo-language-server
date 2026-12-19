@@ -20,6 +20,9 @@ extension Given: @retroactive Showable {
     case .nested(let traitDecl, let nestedGiven):
       let traitName = printer.program[traitDecl].identifier.value
       return "[nested in \(traitName)]: \(printer.show(nestedGiven))"
+
+    case .tupleConformance(let trait, let tuple):
+      return "[tuple conformance]: \(printer.show(tuple)) is \(printer.show(trait))"
     }
   }
 

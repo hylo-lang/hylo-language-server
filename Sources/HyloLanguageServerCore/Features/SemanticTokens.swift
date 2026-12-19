@@ -764,11 +764,6 @@ where TopLevelDeclarations.Element == DeclarationIdentity {
     for element in e.elements {
       addSyntax(element.erased)
     }
-
-    // Note: ellipsis token could be handled here if needed
-    if let ellipsis = e.ellipsis {
-      addToken(range: ellipsis.site, type: .operator)
-    }
   }
 
   mutating func addWildcardLiteral(_ e: WildcardLiteral) {

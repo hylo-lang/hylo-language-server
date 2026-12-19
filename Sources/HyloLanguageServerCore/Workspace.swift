@@ -301,7 +301,7 @@ public struct Workspace: Sendable {
     let clock = ContinuousClock()
     var ids: [SourceFile.ID] = []
     let parsing = clock.measure { ids = sources.map({ (s) in p[m].addSource(s).identity }) }
-    let scoping = clock.measure { p.assignScopesSerially(m) }
+    let scoping = clock.measure { p.assignScopes(m) }
     logger.debug("Scoped \(p[m].name): parsing \(parsing), scoping \(scoping)")
     return ids
   }

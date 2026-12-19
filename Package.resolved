@@ -1,22 +1,20 @@
 {
-  "originHash" : "b4efc22c5690be93fb964eed8192b051d12d10655ae9867898c9d14a670c8bcc",
+  "originHash" : "ae4c2ecee8f9194b6f5d516fcf21730607500699c94cf27f422c6eb65c7bf5e6",
   "pins" : [
     {
       "identity" : "archivist",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/kyouko-taiga/Archivist.git",
       "state" : {
-        "revision" : "8f983a115222c8eb944b36cdde9d45449e604fda",
-        "version" : "1.0.0"
+        "revision" : "95a0ebdd1869041434a398ec9b7ce1f9e590c522"
       }
     },
     {
       "identity" : "bigint",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/attaswift/BigInt.git",
+      "location" : "https://github.com/hylo-lang/BigInt.git",
       "state" : {
-        "revision" : "63feef7820abb1a8fb08587d7da56bb0b7db8751",
-        "version" : "6.0.1"
+        "revision" : "ddf7f7e9680a8db0a039467a4ff9d88686b263cf"
       }
     },
     {
