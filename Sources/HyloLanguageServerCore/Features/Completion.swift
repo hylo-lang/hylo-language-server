@@ -52,10 +52,12 @@ extension Program {
   fileprivate func nameExpression(
     at offsets: Range<Int>, in f: SourceFile.ID
   ) -> NameExpression.ID? {
-    select(from: f.module, .tag(NameExpression.self)).lazy
-      .filter({ (n) in n.file == f })
-      .map({ (n) in castUnchecked(n, to: NameExpression.self) })
-      .first(where: { (e) in self[e].name.site.utf8Offsets == offsets })
+    firstSyntax(in: f, overlapping: offsets) { (n) in
+      guard let e = cast(n, to: NameExpression.self),
+        self[e].name.site.utf8Offsets == offsets
+      else { return nil }
+      return e
+    }
   }
 
   /// Type checks the module containing `e` and returns the completions of the name in `e` in
@@ -101,8 +103,6 @@ extension Program {
 
   /// Returns the position of `e` among the arguments of the call of which it is an implicitly
   /// qualified argument, and that call, if any.
-  ///
-  /// - Complexity: O(n) where n is the number of calls in the module of `e`.
   private func implicitlyQualifiedArgument(
     _ e: NameExpression.ID
   ) -> (position: Int, call: Call.ID)? {
@@ -110,11 +110,12 @@ extension Program {
       return nil
     }
     let v = ExpressionIdentity(e)
-    for n in select(from: e.module, .tag(Call.self)) {
-      let c = castUnchecked(n, to: Call.self)
-      if let i = self[c].arguments.firstIndex(where: { (a) in a.value == v }) { return (i, c) }
+    return firstSyntax(in: e.file, overlapping: self[e].site.utf8Offsets) { (n) in
+      guard let c = cast(n, to: Call.self),
+        let i = self[c].arguments.firstIndex(where: { (a) in a.value == v })
+      else { return nil }
+      return (i, c)
     }
-    return nil
   }
 
   /// Type checks the module containing `c` and returns the members completing argument `i` of `c`
