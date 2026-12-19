@@ -202,7 +202,7 @@ extension Program {
 /// applications of some type to its initializers are omitted from its completions.
 private struct NameContext {
 
-  /// The scope containing the name.
+  /// The scope containing the name.NameContext
   let scope: ScopeIdentity
 
   /// The part of the name typed before the cursor.
@@ -226,20 +226,6 @@ private struct NameContext {
       && typedPrefix.lowercased().isSubsequence(of: n.name.identifier.lowercased())
     omitsApplications = omitsApplications || !isAdmitted
     return isAdmitted
-  }
-
-}
-
-extension Collection where Element: Equatable {
-
-  /// `true` iff the elements of `self` occur in `other` in the same order, not necessarily
-  /// contiguously.
-  ///
-  /// - Complexity: O(n) where n is the length of `other`.
-  func isSubsequence(of other: some Sequence<Element>) -> Bool {
-    var i = startIndex
-    for e in other where (i != endIndex) && (self[i] == e) { formIndex(after: &i) }
-    return i == endIndex
   }
 
 }

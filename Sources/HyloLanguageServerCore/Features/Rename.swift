@@ -75,7 +75,7 @@ extension Workspace {
 /// Returns the edit replacing the text at each of `sites` by `newName`, once per location.
 func workspaceEdits(renaming sites: [SourceSpan], to newName: String) -> WorkspaceEdit {
   var changes: [DocumentUri: [TextEdit]] = [:]
-  for l in deduplicated(sites.map(Location.init)) {
+  for l in sites.map(Location.init).deduplicated() {
     changes[l.uri, default: []].append(TextEdit(range: l.range, newText: newName))
   }
   return WorkspaceEdit(changes: changes, documentChanges: nil)
