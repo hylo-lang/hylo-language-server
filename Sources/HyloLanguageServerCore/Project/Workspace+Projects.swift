@@ -177,7 +177,8 @@ extension Workspace {
     var module: Module.ID? = nil
     var prefix: Program? = typedPrograms[dependencies]
     for (k, inputs) in keys.enumerated().dropFirst(start) {
-      let beforeScoping = p
+      // The program of the dependencies is kept before the module of `d` is added to it.
+      if (k == dependencies.count) && (prefix == nil) { prefix = p }
       let m = p.demandModule(.init(inputs.name))
       for j in inputs.imports { p[m].addDependency(.init(j.name)) }
       if usesHostLibrary { p[m].addDependency(Module.standardLibraryName) }
@@ -186,7 +187,6 @@ extension Workspace {
       }
       _ = scope(ss, into: m, of: &p)
       if k == dependencies.count {
-        if prefix == nil { prefix = beforeScoping }
         module = m
       } else {
         type(m, of: &p)
