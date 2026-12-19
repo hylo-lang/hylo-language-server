@@ -94,8 +94,8 @@ final class WorkspaceDiagnosticsTests: XCTestCase {
     XCTAssertEqual(
       Set(ds.map({ (d) in "\(d.source ?? "-"): \(d.message)" })),
       [
-        "/w/sub/hylo-project.json: undefined symbol 'missing'",
-        "/w/hylo-project.json: undefined symbol 'helper'",
+        "\(sub.nativePath): undefined symbol 'missing'",
+        "\(manifestURL.nativePath): undefined symbol 'helper'",
       ])
   }
 

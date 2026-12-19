@@ -214,7 +214,7 @@ final class WorkspaceWatchingTests: XCTestCase {
     w.fileSystem = fs
 
     w.changeWorkspaceFolders(added: [.init(fromPath: "/x")], removed: [.init(fromPath: "/w")])
-    XCTAssertEqual(w.manifestDiagnostics.keys.map(\.nativePath), ["/x/hylo-project.json"])
+    XCTAssertEqual(Array(w.manifestDiagnostics.keys), [.init(fromPath: "/x/hylo-project.json")])
     XCTAssertNil(w.affiliation(of: applicationURL))
     XCTAssertEqual(w.affiliation(of: .init(fromPath: "/x/x.hylo"))?.project.manifestURL, other)
   }

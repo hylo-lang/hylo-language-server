@@ -93,7 +93,7 @@ final class WorkspaceProjectTests: XCTestCase {
 
   func testManifestIsFoundAndDiagnosticsUseImports() throws {
     let w = try workspace()
-    XCTAssertEqual(w.manifestDiagnostics.keys.map(\.nativePath), ["/w/hylo-project.json"])
+    XCTAssertEqual(Array(w.manifestDiagnostics.keys), [.init(fromPath: "/w/hylo-project.json")])
     XCTAssertEqual(try diagnostics(of: applicationURL, in: w), [])
   }
 
@@ -146,8 +146,8 @@ final class WorkspaceProjectTests: XCTestCase {
     XCTAssertEqual(try diagnostics(of: applicationURL, in: w), [])
     try w.open(open(libraryURL, "public fun triple(x: Int) -> Int { x + x + x }\n"))
     XCTAssertEqual(
-      w.affiliation(of: libraryURL)?.project.manifestURL.nativePath,
-      "/w/lib/hylo-project.json")
+      w.affiliation(of: libraryURL)?.project.manifestURL,
+      AbsoluteURL(fromPath: "/w/lib/hylo-project.json"))
     XCTAssertNotEqual(try diagnostics(of: applicationURL, in: w), [])
   }
 
@@ -278,7 +278,8 @@ final class WorkspaceProjectTests: XCTestCase {
     ])
     try w.open(open(libraryURL, library))
     XCTAssertEqual(
-      w.affiliation(of: libraryURL)?.project.manifestURL.nativePath, "/w/lib/hylo-project.json")
+      w.affiliation(of: libraryURL)?.project.manifestURL,
+      AbsoluteURL(fromPath: "/w/lib/hylo-project.json"))
     let (d, p) = site(of: "double", in: library, at: libraryURL)
 
     let r = try w.references(
