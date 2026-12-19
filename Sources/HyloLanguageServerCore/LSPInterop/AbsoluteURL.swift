@@ -62,7 +62,7 @@ public struct AbsoluteURL: Sendable, Hashable, CustomStringConvertible {
 /// Converts path component separators to their native version.
 func toNativeSeparators(_ path: String) -> String {
   #if os(Windows)
-    path.replacingOccurrences(of: "/", with: "\\")
+    path.replacing("/", with: "\\")
   #else
     path
   #endif
